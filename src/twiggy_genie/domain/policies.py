@@ -1,0 +1,139 @@
+"""Pure, deterministic rules for filtering and validating food choices."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from typing import Literal
+
+from twiggy_genie.domain.models import Dish, Restaurant
+
+DietaryPreference = Literal["veg", "egg", "nonveg"]
+_ALLOWED_TYPES: dict[str, frozenset[str]] = {
+    "veg": frozenset({"veg"}),
+    "egg": frozenset({"veg", "egg"}),
+    "nonveg": frozenset({"veg", "egg", "nonveg"}),
+}
+
+
+class RestaurantClosedError(ValueError):
+    """Raised when an operation requiring an open restaurant sees a closed one."""
+
+
+def _normalized_text(value: str, *, field_name: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{field_name} must be a non-empty string")
+    return value.strip().casefold()
+
+
+def _validate_optional_spice_level(value: int | None, *, field_name: str) -> None:
+    if value is not None and (type(value) is not int or not 0 <= value <= 5):
+        raise ValueError(f"{field_name} must be an integer between 0 and 5")
+
+
+def filter_dishes(
+    dishes: Iterable[Dish],
+    *,
+    diet: DietaryPreference | None = None,
+    excluded_allergens: Iterable[str] = (),
+    jain_only: bool = False,
+    spice_min: int | None = None,
+    spice_max: int | None = None,
+) -> list[Dish]:
+    """Apply dietary, allergen, Jain, and spice restrictions to dishes.
+
+    Missing allergen lists are treated as empty by the ``Dish`` model. This
+    reflects only listed data and does not make a cross-contamination claim.
+    Results retain the input order and the original dish objects/IDs.
+    """
+    if diet is not None and (not isinstance(diet, str) or diet not in _ALLOWED_TYPES):
+        raise ValueError("diet must be one of: veg, egg, nonveg")
+    if type(jain_only) is not bool:
+        raise ValueError("jain_only must be a boolean")
+    _validate_optional_spice_level(spice_min, field_name="spice_min")
+    _validate_optional_spice_level(spice_max, field_name="spice_max")
+    if spice_min is not None and spice_max is not None and spice_min > spice_max:
+        raise ValueError("spice_min cannot be greater than spice_max")
+
+    if isinstance(excluded_allergens, str):
+        raise TypeError("excluded_allergens must be an iterable of allergen names")
+    excluded = {
+        _normalized_text(allergen, field_name="excluded allergen")
+        for allergen in excluded_allergens
+    }
+
+    results: list[Dish] = []
+    for dish in dishes:
+        if not isinstance(dish, Dish):
+            raise TypeError("dishes must contain only Dish instances")
+        if diet is not None and dish.veg_type not in _ALLOWED_TYPES[diet]:
+            continue
+        if excluded.intersection(
+            _normalized_text(allergen, field_name="dish allergen") for allergen in dish.allergens
+        ):
+            continue
+        if jain_only and not dish.jain_friendly:
+            continue
+        if spice_min is not None and dish.spice_level < spice_min:
+            continue
+        if spice_max is not None and dish.spice_level > spice_max:
+            continue
+        results.append(dish)
+    return results
+
+
+def filter_restaurants(
+    restaurants: Iterable[Restaurant], *, city: str | None = None, cuisine: str | None = None
+) -> list[Restaurant]:
+    """Filter restaurants by case-insensitive exact city and cuisine matches.
+
+    Restaurant openness is intentionally not considered during discovery.
+    """
+    city_key = _normalized_text(city, field_name="city") if city is not None else None
+    cuisine_key = _normalized_text(cuisine, field_name="cuisine") if cuisine is not None else None
+
+    results: list[Restaurant] = []
+    for restaurant in restaurants:
+        if not isinstance(restaurant, Restaurant):
+            raise TypeError("restaurants must contain only Restaurant instances")
+        if city_key is not None and restaurant.city.strip().casefold() != city_key:
+            continue
+        if cuisine_key is not None and restaurant.cuisine.strip().casefold() != cuisine_key:
+            continue
+        results.append(restaurant)
+    return results
+
+
+def ensure_restaurant_is_open(restaurant: Restaurant) -> None:
+    """Raise ``RestaurantClosedError`` when the restaurant cannot take orders."""
+    if not isinstance(restaurant, Restaurant):
+        raise TypeError("restaurant must be a Restaurant instance")
+    if not restaurant.is_open:
+        raise RestaurantClosedError(f"Restaurant {restaurant.id} is closed and cannot take orders")
+
+
+def calculate_total(dish: Dish, quantity: int = 1) -> int:
+    """Return a line total in rupees after validating price and quantity."""
+    if not isinstance(dish, Dish):
+        raise TypeError("dish must be a Dish instance")
+    if type(dish.price) is not int or dish.price < 0:
+        raise ValueError("dish price must be a non-negative integer number of rupees")
+    if type(quantity) is not int or quantity < 1:
+        raise ValueError("quantity must be a positive integer")
+    return dish.price * quantity
+
+
+def calculate_eta_minutes(dish: Dish, travel_minutes: int | None = None) -> int | None:
+    """Return prep plus supplied travel minutes, or ``None`` if travel is unknown.
+
+    No travel duration is inferred from coordinates. When a caller has no
+    supported travel-time estimate, the honest result is ``None``.
+    """
+    if not isinstance(dish, Dish):
+        raise TypeError("dish must be a Dish instance")
+    if type(dish.prep_minutes) is not int or dish.prep_minutes < 0:
+        raise ValueError("prep_minutes must be a non-negative integer")
+    if travel_minutes is None:
+        return None
+    if type(travel_minutes) is not int or travel_minutes < 0:
+        raise ValueError("travel_minutes must be a non-negative integer")
+    return dish.prep_minutes + travel_minutes
