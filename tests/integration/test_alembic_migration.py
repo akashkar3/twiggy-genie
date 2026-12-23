@@ -142,7 +142,7 @@ def test_initial_migration_upgrades_and_downgrades_cleanly(
     inspection_engine = create_engine(scoped_database_url, pool_pre_ping=True, hide_parameters=True)
 
     try:
-        command.upgrade(alembic_config, "head")
+        command.upgrade(alembic_config, "0001_users_profiles_auth_tokens")
 
         tables, constraints, indexes = _catalog_state(inspection_engine, schema_name)
         assert tables == _APPLICATION_TABLES

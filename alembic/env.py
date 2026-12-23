@@ -7,7 +7,10 @@ from logging.config import fileConfig
 from sqlalchemy import engine_from_config, pool
 
 from alembic import context
-from twiggy_genie.db import models  # noqa: F401  # Register ORM metadata.
+from twiggy_genie.db import (
+    commerce_models,  # noqa: F401  # Register commerce metadata.
+    models,  # noqa: F401  # Register M1 metadata.
+)
 from twiggy_genie.db.base import Base
 from twiggy_genie.db.config import DatabaseSettings
 
