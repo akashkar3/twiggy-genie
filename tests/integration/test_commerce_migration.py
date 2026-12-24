@@ -17,6 +17,18 @@ from alembic import command
 
 _M1_TABLES = {"users", "user_profiles", "auth_tokens"}
 _COMMERCE_TABLES = {"carts", "cart_items", "orders", "order_items"}
+_CONFIRMATION_TABLES = {"order_confirmations"}
+_CONFIRMATION_COLUMNS = {
+    "id",
+    "user_id",
+    "cart_id",
+    "restaurant_id",
+    "cart_fingerprint",
+    "total_rupees",
+    "created_at",
+    "expires_at",
+    "used_at",
+}
 _COMMERCE_CONSTRAINTS = {
     "pk_carts",
     "ck_carts_status",
@@ -41,12 +53,22 @@ _COMMERCE_CONSTRAINTS = {
     "uq_order_items_order_dish",
     "order_items_order_id_fkey",
 }
+_CONFIRMATION_CONSTRAINTS = {
+    "pk_order_confirmations",
+    "ck_order_confirmations_total_nonnegative",
+    "order_confirmations_user_id_fkey",
+    "order_confirmations_cart_id_fkey",
+}
 _COMMERCE_INDEXES = {
     "uq_carts_one_active_per_user",
     "ix_carts_user_created_at",
     "ix_orders_user_created_at",
     "ix_orders_status_created_at",
     "ix_orders_restaurant_id",
+}
+_CONFIRMATION_INDEXES = {
+    "ix_order_confirmations_user_expires",
+    "ix_order_confirmations_cart_id",
 }
 
 
@@ -255,11 +277,29 @@ def test_commerce_migration_upgrades_and_downgrades(
         command.upgrade(alembic_config, "head")
 
         tables, constraints, indexes = _schema_catalog(inspection_engine, schema_name)
-        assert tables == _M1_TABLES | _COMMERCE_TABLES | {"alembic_version"}
+        assert tables == (
+            _M1_TABLES | _COMMERCE_TABLES | _CONFIRMATION_TABLES | {"alembic_version"}
+        )
         assert _COMMERCE_CONSTRAINTS <= constraints
+        assert _CONFIRMATION_CONSTRAINTS <= constraints
         assert _COMMERCE_INDEXES <= indexes
+        assert _CONFIRMATION_INDEXES <= indexes
         # Unique constraints create backing indexes in PostgreSQL.
         assert {"uq_cart_items_cart_dish", "uq_order_items_order_dish"} <= indexes
+
+        with inspection_engine.connect() as connection:
+            confirmation_columns = set(
+                connection.scalars(
+                    text(
+                        "SELECT column_name FROM information_schema.columns "
+                        "WHERE table_schema = :schema_name "
+                        "AND table_name = 'order_confirmations'"
+                    ),
+                    {"schema_name": schema_name},
+                )
+            )
+        assert confirmation_columns == _CONFIRMATION_COLUMNS
+
         _assert_one_active_cart_per_user(inspection_engine)
         _assert_commerce_checks_reject_invalid_rows(inspection_engine)
 
@@ -280,6 +320,17 @@ def test_commerce_migration_upgrades_and_downgrades(
 
         with inspection_engine.connect() as connection:
             revision = connection.scalar(text("SELECT version_num FROM alembic_version"))
+        assert revision == "0003_order_confirmations"
+
+        command.downgrade(alembic_config, "0002_commerce")
+
+        m2_tables, m2_constraints, m2_indexes = _schema_catalog(inspection_engine, schema_name)
+        assert m2_tables == _M1_TABLES | _COMMERCE_TABLES | {"alembic_version"}
+        assert not (_CONFIRMATION_CONSTRAINTS & m2_constraints)
+        assert not (_CONFIRMATION_INDEXES & m2_indexes)
+
+        with inspection_engine.connect() as connection:
+            revision = connection.scalar(text("SELECT version_num FROM alembic_version"))
         assert revision == "0002_commerce"
 
         command.downgrade(alembic_config, "0001_users_profiles_auth_tokens")
@@ -289,7 +340,9 @@ def test_commerce_migration_upgrades_and_downgrades(
         )
         assert remaining_tables == _M1_TABLES | {"alembic_version"}
         assert not (_COMMERCE_CONSTRAINTS & remaining_constraints)
+        assert not (_CONFIRMATION_CONSTRAINTS & remaining_constraints)
         assert not (_COMMERCE_INDEXES & remaining_indexes)
+        assert not (_CONFIRMATION_INDEXES & remaining_indexes)
         assert not ({"uq_cart_items_cart_dish", "uq_order_items_order_dish"} & remaining_indexes)
 
         with inspection_engine.connect() as connection:

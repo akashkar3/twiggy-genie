@@ -154,3 +154,30 @@ class OrderItem(Base):
     unit_price_rupees: Mapped[int] = mapped_column(Integer, nullable=False)
 
     order: Mapped[Order] = relationship(back_populates="items")
+
+
+class OrderConfirmation(Base):
+    """A short-lived, one-time preview bound to a user and active cart snapshot."""
+
+    __tablename__ = "order_confirmations"
+    __table_args__ = (
+        CheckConstraint("total_rupees >= 0", name="ck_order_confirmations_total_nonnegative"),
+        Index("ix_order_confirmations_user_expires", "user_id", "expires_at"),
+        Index("ix_order_confirmations_cart_id", "cart_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    user_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    cart_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("carts.id", ondelete="CASCADE"), nullable=False
+    )
+    restaurant_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    cart_fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
+    total_rupees: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

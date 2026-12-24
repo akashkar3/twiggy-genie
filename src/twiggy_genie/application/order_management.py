@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import ClassVar
 from uuid import UUID
 
@@ -11,7 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from twiggy_genie.application.ordering import OrderingService
-from twiggy_genie.db.commerce_models import Cart, Order, OrderItem
+from twiggy_genie.db.commerce_models import Cart, Order, OrderConfirmation, OrderItem
 from twiggy_genie.db.models import UserProfile
 from twiggy_genie.domain.policies import DietaryPreference, filter_dishes
 
@@ -63,6 +64,17 @@ class OrderSummary:
     delivery_address: str
     created_at: datetime
     updated_at: datetime
+
+
+@dataclass(frozen=True)
+class OrderPreviewSummary:
+    confirmation_id: str
+    cart_id: str
+    restaurant_id: str
+    items: tuple[OrderItemSummary, ...]
+    total_rupees: int
+    delivery_address: str
+    expires_at: datetime
 
 
 class PersistentOrderService:
@@ -231,6 +243,126 @@ class PersistentOrderService:
             updated_at=order.updated_at,
         )
 
+    def preview_order(
+        self, user_id: UUID, profile: UserProfile, ttl_minutes: int = 10
+    ) -> OrderPreviewSummary:
+        """Preview the active cart and persist a one-time confirmation snapshot."""
+        if profile.user_id != user_id:
+            raise OrderOwnershipError("Profile does not belong to the authenticated user.")
+        if type(ttl_minutes) is not int or ttl_minutes < 1:
+            raise ValueError("Confirmation TTL must be positive.")
+
+        cart = self._select_active_cart(user_id)
+        if cart is None or not cart.items:
+            raise EmptyCartError("Cannot preview an empty or missing cart.")
+        if not cart.restaurant_id:
+            raise EmptyCartError("The active cart has no restaurant.")
+
+        restaurant = self.ordering_service.validate_orderable_restaurant(cart.restaurant_id)
+        items: list[OrderItemSummary] = []
+        fingerprint_items: list[str] = []
+        total = 0
+        for cart_item in sorted(cart.items, key=lambda item: item.dish_id):
+            dish = self.ordering_service.get_dish(cart_item.dish_id)
+            if dish.restaurant_id != restaurant.id:
+                raise ValueError("All cart dishes must belong to the cart restaurant.")
+            self._ensure_dish_allowed(profile, dish)
+            line_total = self.ordering_service.calculate_dish_total(dish.id, cart_item.quantity)
+            total += line_total
+            fingerprint_items.append(f"{dish.id}:{cart_item.quantity}")
+            items.append(
+                OrderItemSummary(
+                    dish_id=dish.id,
+                    dish_name=dish.name,
+                    quantity=cart_item.quantity,
+                    unit_price_rupees=dish.price,
+                    line_total_rupees=line_total,
+                )
+            )
+
+        fingerprint = hashlib.sha256(
+            f"{restaurant.id}|{'|'.join(fingerprint_items)}".encode()
+        ).hexdigest()
+        now = datetime.now(UTC)
+        confirmation = OrderConfirmation(
+            user_id=user_id,
+            cart_id=cart.id,
+            restaurant_id=restaurant.id,
+            cart_fingerprint=fingerprint,
+            total_rupees=total,
+            created_at=now,
+            expires_at=now + timedelta(minutes=ttl_minutes),
+        )
+        with self.session.begin_nested():
+            self.session.add(confirmation)
+            self.session.flush()
+
+        if not profile.address or not profile.address.strip():
+            raise DeliveryAddressRequiredError(
+                "A delivery address is required before placing an order."
+            )
+        return OrderPreviewSummary(
+            confirmation_id=str(confirmation.id),
+            cart_id=str(cart.id),
+            restaurant_id=restaurant.id,
+            items=tuple(items),
+            total_rupees=total,
+            delivery_address=profile.address.strip(),
+            expires_at=confirmation.expires_at,
+        )
+
+    def place_confirmed_order(
+        self, user_id: UUID, profile: UserProfile, confirmation_id: UUID
+    ) -> Order:
+        """Consume a valid preview and place the order only in the same transaction."""
+        statement = (
+            select(OrderConfirmation)
+            .where(OrderConfirmation.id == confirmation_id)
+            .with_for_update()
+        )
+        confirmation = self.session.execute(statement).scalar_one_or_none()
+        if confirmation is None:
+            raise ConfirmationNotFoundError("Order confirmation not found.")
+        if confirmation.user_id != user_id:
+            raise ConfirmationOwnershipError(
+                "Order confirmation does not belong to the authenticated user."
+            )
+        if confirmation.used_at is not None:
+            raise ConfirmationUsedError("Order confirmation has already been used.")
+        if confirmation.expires_at <= datetime.now(UTC):
+            raise ConfirmationExpiredError("Order confirmation has expired.")
+
+        cart = self._select_active_cart(user_id)
+        if cart is None or cart.id != confirmation.cart_id:
+            raise ConfirmationCartChangedError("The active cart changed after preview.")
+        if cart.restaurant_id != confirmation.restaurant_id:
+            raise ConfirmationCartChangedError("The cart restaurant changed after preview.")
+
+        restaurant = self.ordering_service.validate_orderable_restaurant(cart.restaurant_id)
+        fingerprint_items: list[str] = []
+        current_total = 0
+        for cart_item in sorted(cart.items, key=lambda item: item.dish_id):
+            dish = self.ordering_service.get_dish(cart_item.dish_id)
+            if dish.restaurant_id != restaurant.id:
+                raise ValueError("All cart dishes must belong to the cart restaurant.")
+            self._ensure_dish_allowed(profile, dish)
+            current_total += self.ordering_service.calculate_dish_total(dish.id, cart_item.quantity)
+            fingerprint_items.append(f"{dish.id}:{cart_item.quantity}")
+
+        current_fingerprint = hashlib.sha256(
+            f"{restaurant.id}|{'|'.join(fingerprint_items)}".encode()
+        ).hexdigest()
+        if current_fingerprint != confirmation.cart_fingerprint:
+            raise ConfirmationCartChangedError("The cart changed after preview.")
+        if current_total != confirmation.total_rupees:
+            raise ConfirmationCartChangedError("The preview total no longer matches the cart.")
+
+        order = self.create_order(user_id, profile)
+        with self.session.begin_nested():
+            confirmation.used_at = datetime.now(UTC)
+            self.session.flush()
+        return order
+
     def _select_active_cart(self, user_id: UUID) -> Cart | None:
         statement = (
             select(Cart)
@@ -278,3 +410,23 @@ class PersistentOrderService:
             raise OrderDietaryRestrictionError(
                 "A cart dish violates the account's dietary restrictions."
             )
+
+
+class ConfirmationNotFoundError(LookupError):
+    """Raised when a confirmation ID is unknown or unavailable."""
+
+
+class ConfirmationOwnershipError(PermissionError):
+    """Raised when a confirmation belongs to another authenticated user."""
+
+
+class ConfirmationExpiredError(ValueError):
+    """Raised when a preview confirmation has expired."""
+
+
+class ConfirmationUsedError(ValueError):
+    """Raised when a preview confirmation has already been consumed."""
+
+
+class ConfirmationCartChangedError(ValueError):
+    """Raised when the active cart changed after preview."""
