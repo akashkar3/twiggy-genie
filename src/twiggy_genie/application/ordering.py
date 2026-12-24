@@ -31,10 +31,53 @@ class OrderingService:
         self.repository = repository or DatasetRepository()
 
     def find_restaurants(
-        self, *, city: str | None = None, cuisine: str | None = None
+        self,
+        *,
+        city: str | None = None,
+        cuisine: str | None = None,
+        diet: DietaryPreference | None = None,
+        excluded_allergens: Iterable[str] = (),
+        jain_only: bool = False,
+        max_price_rupees: int | None = None,
     ) -> list[Restaurant]:
-        """Find restaurants by city and/or cuisine, regardless of open status."""
-        return filter_restaurants(self.repository.load_restaurants(), city=city, cuisine=cuisine)
+        """Find restaurants by location and optional menu eligibility filters.
+
+        A restaurant must have at least one dish accepted by the requested
+        menu filters whenever any are supplied. ``max_price_rupees`` limits
+        individual dish prices, not a complete order. Discovery includes
+        closed restaurants and retains dataset order.
+        """
+        if type(jain_only) is not bool:
+            raise ValueError("jain_only must be a boolean")
+        if isinstance(excluded_allergens, str):
+            raise TypeError("excluded_allergens must be an iterable of allergen names")
+        excluded_allergens = tuple(excluded_allergens)
+        has_menu_filters = (
+            diet is not None
+            or bool(excluded_allergens)
+            or jain_only
+            or max_price_rupees is not None
+        )
+        if not has_menu_filters:
+            return filter_restaurants(
+                self.repository.load_restaurants(), city=city, cuisine=cuisine
+            )
+
+        restaurants, dishes = self.repository.load_catalog()
+        eligible_dishes = filter_dishes(
+            dishes,
+            diet=diet,
+            excluded_allergens=excluded_allergens,
+            jain_only=jain_only,
+            max_price_rupees=max_price_rupees,
+        )
+        eligible_restaurant_ids = {dish.restaurant_id for dish in eligible_dishes}
+        matching_restaurants = filter_restaurants(restaurants, city=city, cuisine=cuisine)
+        return [
+            restaurant
+            for restaurant in matching_restaurants
+            if restaurant.id in eligible_restaurant_ids
+        ]
 
     def get_menu(
         self,
@@ -45,6 +88,7 @@ class OrderingService:
         jain_only: bool = False,
         spice_min: int | None = None,
         spice_max: int | None = None,
+        max_price_rupees: int | None = None,
     ) -> list[Dish]:
         """Return a restaurant's dishes after applying requested constraints.
 
@@ -65,6 +109,7 @@ class OrderingService:
             jain_only=jain_only,
             spice_min=spice_min,
             spice_max=spice_max,
+            max_price_rupees=max_price_rupees,
         )
 
     def validate_orderable_restaurant(self, restaurant_id: str) -> Restaurant:

@@ -38,9 +38,11 @@ def filter_dishes(
     jain_only: bool = False,
     spice_min: int | None = None,
     spice_max: int | None = None,
+    max_price_rupees: int | None = None,
 ) -> list[Dish]:
     """Apply dietary, allergen, Jain, and spice restrictions to dishes.
 
+    ``max_price_rupees`` is a per-dish ceiling, not a total-order budget.
     Missing allergen lists are treated as empty by the ``Dish`` model. This
     reflects only listed data and does not make a cross-contamination claim.
     Results retain the input order and the original dish objects/IDs.
@@ -51,6 +53,8 @@ def filter_dishes(
         raise ValueError("jain_only must be a boolean")
     _validate_optional_spice_level(spice_min, field_name="spice_min")
     _validate_optional_spice_level(spice_max, field_name="spice_max")
+    if max_price_rupees is not None and (type(max_price_rupees) is not int or max_price_rupees < 0):
+        raise ValueError("max_price_rupees must be a non-negative integer")
     if spice_min is not None and spice_max is not None and spice_min > spice_max:
         raise ValueError("spice_min cannot be greater than spice_max")
 
@@ -71,11 +75,13 @@ def filter_dishes(
             _normalized_text(allergen, field_name="dish allergen") for allergen in dish.allergens
         ):
             continue
-        if jain_only and not dish.jain_friendly:
+        if jain_only and (dish.veg_type != "veg" or not dish.jain_friendly):
             continue
         if spice_min is not None and dish.spice_level < spice_min:
             continue
         if spice_max is not None and dish.spice_level > spice_max:
+            continue
+        if max_price_rupees is not None and dish.price > max_price_rupees:
             continue
         results.append(dish)
     return results

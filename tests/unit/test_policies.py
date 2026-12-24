@@ -72,7 +72,7 @@ def test_diet_interpretation(diet: str, expected: list[str]) -> None:
     assert [dish.id for dish in filter_dishes(dishes, diet=diet)] == expected
 
 
-def test_combined_diet_jain_and_allergen_restrictions() -> None:
+def test_jain_and_allergen_restrictions_keep_only_vegetarian_dishes() -> None:
     dishes = [
         make_dish("safe", veg_type="veg", jain_friendly=True),
         make_dish("egg", veg_type="egg", jain_friendly=True),
@@ -82,7 +82,7 @@ def test_combined_diet_jain_and_allergen_restrictions() -> None:
 
     result = filter_dishes(dishes, diet="egg", jain_only=True, excluded_allergens=[" peanut "])
 
-    assert [dish.id for dish in result] == ["safe", "egg"]
+    assert [dish.id for dish in result] == ["safe"]
 
 
 def test_missing_or_null_allergens_are_safe() -> None:
