@@ -19,6 +19,10 @@ class RestaurantClosedError(ValueError):
     """Raised when an operation requiring an open restaurant sees a closed one."""
 
 
+class SafetyMetadataError(ValueError):
+    """Raised when dietary or allergen safety metadata cannot be established."""
+
+
 def _normalized_text(value: str, *, field_name: str) -> str:
     if not isinstance(value, str) or not value.strip():
         raise ValueError(f"{field_name} must be a non-empty string")
@@ -68,12 +72,20 @@ def filter_dishes(
     results: list[Dish] = []
     for dish in dishes:
         if not isinstance(dish, Dish):
-            raise TypeError("dishes must contain only Dish instances")
+            raise SafetyMetadataError("Catalog safety metadata is malformed.")
+        dish_allergens = getattr(dish, "allergens", None)
+        if dish_allergens is None:
+            raise SafetyMetadataError("Dish allergen metadata is missing.")
+        if isinstance(dish_allergens, str) or not isinstance(
+            dish_allergens, (list, tuple, set, frozenset)
+        ):
+            raise SafetyMetadataError("Dish allergen metadata is malformed.")
+        normalized_dish_allergens: set[str] = set()
+        for allergen in dish_allergens:
+            normalized_dish_allergens.add(_normalized_text(allergen, field_name="dish allergen"))
         if diet is not None and dish.veg_type not in _ALLOWED_TYPES[diet]:
             continue
-        if excluded.intersection(
-            _normalized_text(allergen, field_name="dish allergen") for allergen in dish.allergens
-        ):
+        if excluded.intersection(normalized_dish_allergens):
             continue
         if jain_only and (dish.veg_type != "veg" or not dish.jain_friendly):
             continue
@@ -143,3 +155,45 @@ def calculate_eta_minutes(dish: Dish, travel_minutes: int | None = None) -> int 
     if type(travel_minutes) is not int or travel_minutes < 0:
         raise ValueError("travel_minutes must be a non-negative integer")
     return dish.prep_minutes + travel_minutes
+
+
+def validate_profile_allergens(allergens: object) -> tuple[str, ...]:
+    """Return normalized profile allergens or reject malformed safety metadata."""
+    if isinstance(allergens, str) or not isinstance(allergens, (list, tuple, set, frozenset)):
+        raise SafetyMetadataError("Profile allergen metadata is malformed.")
+    normalized: list[str] = []
+    for allergen in allergens:
+        if not isinstance(allergen, str) or not allergen.strip():
+            raise SafetyMetadataError("Profile allergen metadata is malformed.")
+        normalized.append(allergen.strip().casefold())
+    return tuple(dict.fromkeys(normalized))
+
+
+def resolve_profile_policy(
+    profile_diet: str,
+    *,
+    requested_diet: str | None = None,
+) -> tuple[DietaryPreference, bool]:
+    """Resolve authoritative profile restrictions without later prompt relaxation."""
+    profile_mapping = {
+        "veg": ("veg", False),
+        "eggetarian": ("egg", False),
+        "egg": ("egg", False),
+        "nonveg": ("nonveg", False),
+        "jain": ("veg", True),
+    }
+    if profile_diet not in profile_mapping:
+        raise SafetyMetadataError("Profile diet metadata is malformed.")
+    profile_policy = profile_mapping[profile_diet]
+    if requested_diet is None:
+        return profile_policy
+    if requested_diet not in profile_mapping:
+        raise SafetyMetadataError("Diet filter metadata is malformed.")
+    requested_policy = profile_mapping[requested_diet]
+    rank = {"veg": 0, "egg": 1, "nonveg": 2}
+    effective_diet = min(
+        (profile_policy[0], requested_policy[0]),
+        key=lambda value: rank[value],
+    )
+    effective_jain = profile_policy[1] or requested_policy[1]
+    return effective_diet, effective_jain

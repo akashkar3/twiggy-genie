@@ -15,7 +15,11 @@ from twiggy_genie.db.commerce_models import Cart, CartItem
 from twiggy_genie.db.models import UserProfile
 from twiggy_genie.domain.cart import CartItem as CartItemInput
 from twiggy_genie.domain.models import Dish
-from twiggy_genie.domain.policies import DietaryPreference, filter_dishes
+from twiggy_genie.domain.policies import (
+    filter_dishes,
+    resolve_profile_policy,
+    validate_profile_allergens,
+)
 
 
 class ActiveCartNotFoundError(LookupError):
@@ -220,20 +224,15 @@ class PersistentCartService:
 
     def _ensure_dish_allowed(self, profile: UserProfile, user_id: UUID, dish: Dish) -> None:
         self._ensure_profile_owner(profile, user_id)
-        diet_mapping: dict[str, tuple[DietaryPreference, bool]] = {
-            "veg": ("veg", False),
-            "eggetarian": ("egg", False),
-            "nonveg": ("nonveg", False),
-            "jain": ("veg", True),
-        }
         try:
-            diet, jain_only = diet_mapping[profile.diet]
-        except KeyError as exc:
-            raise ValueError("Profile diet is not supported.") from exc
+            diet, jain_only = resolve_profile_policy(profile.diet)
+            allergens = validate_profile_allergens(profile.allergens)
+        except ValueError as exc:
+            raise CartDietaryRestrictionError(str(exc)) from exc
         if not filter_dishes(
             [dish],
             diet=diet,
-            excluded_allergens=profile.allergens,
+            excluded_allergens=allergens,
             jain_only=jain_only,
         ):
             raise CartDietaryRestrictionError("Dish violates the account's dietary restrictions.")

@@ -92,12 +92,10 @@ def test_missing_or_null_allergens_are_safe() -> None:
     record["allergens"] = None
     null_value = Dish.model_validate(record)
 
-    assert missing.allergens == []
-    assert null_value.allergens == []
-    assert filter_dishes([missing, null_value], excluded_allergens=["peanut"]) == [
-        missing,
-        null_value,
-    ]
+    assert missing.allergens is None
+    assert null_value.allergens is None
+    with pytest.raises(ValueError, match="Dish allergen metadata is missing"):
+        filter_dishes([missing, null_value], excluded_allergens=["peanut"])
 
 
 def test_allergen_matching_is_case_insensitive_and_preserves_order() -> None:
@@ -201,3 +199,20 @@ def test_eta_rejects_invalid_prep_time() -> None:
     dish = make_dish("eta").model_copy(update={"prep_minutes": -1})
     with pytest.raises(ValueError, match="prep_minutes"):
         calculate_eta_minutes(dish, travel_minutes=2)
+
+
+def test_profile_policy_rejects_relaxation_and_validates_allergens() -> None:
+    from twiggy_genie.domain.policies import resolve_profile_policy, validate_profile_allergens
+
+    assert resolve_profile_policy("veg", requested_diet="nonveg") == ("veg", False)
+    assert resolve_profile_policy("eggetarian", requested_diet="nonveg") == ("egg", False)
+    assert resolve_profile_policy("jain") == ("veg", True)
+    assert validate_profile_allergens(["Peanut", "PEANUT"]) == ("peanut",)
+
+
+@pytest.mark.parametrize("allergens", [None, "peanut", [""], [1]])
+def test_malformed_profile_allergens_fail_safe(allergens: object) -> None:
+    from twiggy_genie.domain.policies import validate_profile_allergens
+
+    with pytest.raises(ValueError):
+        validate_profile_allergens(allergens)

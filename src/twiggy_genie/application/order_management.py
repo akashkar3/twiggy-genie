@@ -14,7 +14,20 @@ from sqlalchemy.orm import Session, selectinload
 from twiggy_genie.application.ordering import OrderingService
 from twiggy_genie.db.commerce_models import Cart, Order, OrderConfirmation, OrderItem
 from twiggy_genie.db.models import UserProfile
-from twiggy_genie.domain.policies import DietaryPreference, filter_dishes
+from twiggy_genie.domain.policies import (
+    filter_dishes,
+    resolve_profile_policy,
+    validate_profile_allergens,
+)
+
+HIGH_VALUE_ORDER_THRESHOLD_RUPEES = 2000
+
+
+def requires_high_value_confirmation(total_rupees: int) -> bool:
+    """Return whether an authoritative server-calculated total requires extra consent."""
+    if type(total_rupees) is not int or total_rupees < 0:
+        raise ValueError("Order total must be a non-negative integer.")
+    return total_rupees > HIGH_VALUE_ORDER_THRESHOLD_RUPEES
 
 
 class EmptyCartError(ValueError):
@@ -75,6 +88,8 @@ class OrderPreviewSummary:
     total_rupees: int
     delivery_address: str
     expires_at: datetime
+    high_value_confirmation_required: bool
+    high_value_confirmed: bool
 
 
 class PersistentOrderService:
@@ -92,7 +107,21 @@ class PersistentOrderService:
         self.ordering_service = ordering_service
 
     def create_order(self, user_id: UUID, profile: UserProfile) -> Order:
-        """Create an order from the locked active cart and check it out on success."""
+        """Create a low-value order or reject direct high-value placement."""
+        return self._create_order(
+            user_id,
+            profile,
+            allow_high_value_confirmation=False,
+        )
+
+    def _create_order(
+        self,
+        user_id: UUID,
+        profile: UserProfile,
+        *,
+        allow_high_value_confirmation: bool,
+    ) -> Order:
+        """Create an order after server-side eligibility and confirmation checks."""
         if profile.user_id != user_id:
             raise OrderOwnershipError("Profile does not belong to the authenticated user.")
         if not profile.address or not profile.address.strip():
@@ -131,6 +160,11 @@ class PersistentOrderService:
             line_total = self.ordering_service.calculate_dish_total(dish.id, cart_item.quantity)
             total += line_total
             snapshots.append((dish, cart_item.quantity))
+
+        if total > HIGH_VALUE_ORDER_THRESHOLD_RUPEES and not allow_high_value_confirmation:
+            raise HighValueConfirmationRequiredError(
+                "Orders above ₹2,000 require a preview and explicit high-value confirmation."
+            )
 
         now = datetime.now(UTC)
         order = Order(
@@ -244,9 +278,13 @@ class PersistentOrderService:
         )
 
     def preview_order(
-        self, user_id: UUID, profile: UserProfile, ttl_minutes: int = 10
+        self,
+        user_id: UUID,
+        profile: UserProfile,
+        ttl_minutes: int = 10,
+        high_value_confirmed: bool = False,
     ) -> OrderPreviewSummary:
-        """Preview the active cart and persist a one-time confirmation snapshot."""
+        """Preview and optionally record explicit confirmation for a high-value cart."""
         if profile.user_id != user_id:
             raise OrderOwnershipError("Profile does not belong to the authenticated user.")
         if type(ttl_minutes) is not int or ttl_minutes < 1:
@@ -280,6 +318,14 @@ class PersistentOrderService:
                 )
             )
 
+        high_value_confirmation_required = total > HIGH_VALUE_ORDER_THRESHOLD_RUPEES
+        if type(high_value_confirmed) is not bool:
+            raise ValueError("high_value_confirmed must be a boolean.")
+        if high_value_confirmed and not high_value_confirmation_required:
+            raise HighValueConfirmationRequiredError(
+                "High-value confirmation is not required at or below ₹2,000."
+            )
+
         fingerprint = hashlib.sha256(
             f"{restaurant.id}|{'|'.join(fingerprint_items)}".encode()
         ).hexdigest()
@@ -292,6 +338,7 @@ class PersistentOrderService:
             total_rupees=total,
             created_at=now,
             expires_at=now + timedelta(minutes=ttl_minutes),
+            high_value_confirmed_at=(now if high_value_confirmed else None),
         )
         with self.session.begin_nested():
             self.session.add(confirmation)
@@ -309,6 +356,8 @@ class PersistentOrderService:
             total_rupees=total,
             delivery_address=profile.address.strip(),
             expires_at=confirmation.expires_at,
+            high_value_confirmation_required=high_value_confirmation_required,
+            high_value_confirmed=high_value_confirmed,
         )
 
     def place_confirmed_order(
@@ -331,6 +380,13 @@ class PersistentOrderService:
             raise ConfirmationUsedError("Order confirmation has already been used.")
         if confirmation.expires_at <= datetime.now(UTC):
             raise ConfirmationExpiredError("Order confirmation has expired.")
+        if (
+            confirmation.total_rupees > HIGH_VALUE_ORDER_THRESHOLD_RUPEES
+            and confirmation.high_value_confirmed_at is None
+        ):
+            raise HighValueConfirmationRequiredError(
+                "Orders above ₹2,000 require explicit high-value confirmation."
+            )
 
         cart = self._select_active_cart(user_id)
         if cart is None or cart.id != confirmation.cart_id:
@@ -357,7 +413,11 @@ class PersistentOrderService:
         if current_total != confirmation.total_rupees:
             raise ConfirmationCartChangedError("The preview total no longer matches the cart.")
 
-        order = self.create_order(user_id, profile)
+        order = self._create_order(
+            user_id,
+            profile,
+            allow_high_value_confirmation=True,
+        )
         with self.session.begin_nested():
             confirmation.used_at = datetime.now(UTC)
             self.session.flush()
@@ -393,20 +453,12 @@ class PersistentOrderService:
 
     def _ensure_dish_allowed(self, profile: UserProfile, dish: object) -> None:
         self._ensure_profile_owner(profile, profile.user_id)
-        mapping: dict[str, tuple[DietaryPreference, bool]] = {
-            "veg": ("veg", False),
-            "eggetarian": ("egg", False),
-            "egg": ("egg", False),
-            "nonveg": ("nonveg", False),
-            "jain": ("veg", True),
-        }
         try:
-            diet, jain_only = mapping[profile.diet]
-        except KeyError as exc:
-            raise ValueError("Profile diet is not supported.") from exc
-        if not filter_dishes(
-            [dish], diet=diet, excluded_allergens=profile.allergens, jain_only=jain_only
-        ):
+            diet, jain_only = resolve_profile_policy(profile.diet)
+            allergens = validate_profile_allergens(profile.allergens)
+        except ValueError as exc:
+            raise OrderDietaryRestrictionError(str(exc)) from exc
+        if not filter_dishes([dish], diet=diet, excluded_allergens=allergens, jain_only=jain_only):
             raise OrderDietaryRestrictionError(
                 "A cart dish violates the account's dietary restrictions."
             )
@@ -430,3 +482,7 @@ class ConfirmationUsedError(ValueError):
 
 class ConfirmationCartChangedError(ValueError):
     """Raised when the active cart changed after preview."""
+
+
+class HighValueConfirmationRequiredError(ValueError):
+    """Raised when an order above ₹2,000 lacks explicit server-bound confirmation."""

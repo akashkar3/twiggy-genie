@@ -98,9 +98,12 @@ def _approve_cart_mutation(customer_request: str, function_call: FunctionCallMet
         )
     )
     try:
-        action = (
-            "place this order" if function_call.name == "place_order" else "make this cart change"
-        )
+        if function_call.name == "place_order":
+            action = "place this order"
+        elif function_call.name == "preview_order":
+            action = "confirm this high-value order"
+        else:
+            action = "make this cart change"
         answer = input(f"Approve {action}? Type 'yes' to approve: ")
     except EOFError:
         return False

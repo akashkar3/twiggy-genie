@@ -39,7 +39,7 @@ def _error(code: str, message: str) -> dict[str, object]:
 
 
 def register_cart_tools(server: FastMCP, cart_service: CartService) -> None:
-    """Register the six cart management tools on an MCP server instance."""
+    """Register the cart management tools on an MCP server instance."""
 
     @server.tool()
     def create_cart() -> dict[str, Any]:
@@ -57,6 +57,26 @@ def register_cart_tools(server: FastMCP, cart_service: CartService) -> None:
         except ValueError as exc:
             return _error("invalid_argument", str(exc))
         return {"ok": True, "cart": _cart_payload(cart)}
+
+    @server.tool()
+    def calculate_cart_total(cart_id: str) -> dict[str, Any]:
+        """Calculate a cart subtotal using authoritative dataset dish prices."""
+        try:
+            subtotal = cart_service.calculate_cart_total(cart_id)
+        except CartNotFoundError as exc:
+            return _error("cart_not_found", str(exc))
+        except CatalogItemNotFoundError as exc:
+            return _error("unknown_dish", str(exc))
+        except DatasetLoadError as exc:
+            return _error("dataset_error", str(exc))
+        except ValueError as exc:
+            return _error("invalid_argument", str(exc))
+        return {
+            "ok": True,
+            "cart_id": cart_id,
+            "subtotal_rupees": subtotal,
+            "currency": "INR",
+        }
 
     @server.tool()
     def add_to_cart(cart_id: str, dish_id: str, quantity: int = 1) -> dict[str, Any]:

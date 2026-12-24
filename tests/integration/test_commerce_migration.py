@@ -28,6 +28,7 @@ _CONFIRMATION_COLUMNS = {
     "created_at",
     "expires_at",
     "used_at",
+    "high_value_confirmed_at",
 }
 _COMMERCE_CONSTRAINTS = {
     "pk_carts",
@@ -320,7 +321,7 @@ def test_commerce_migration_upgrades_and_downgrades(
 
         with inspection_engine.connect() as connection:
             revision = connection.scalar(text("SELECT version_num FROM alembic_version"))
-        assert revision == "0003_order_confirmations"
+        assert revision == "0004_high_value_confirmations"
 
         command.downgrade(alembic_config, "0002_commerce")
 

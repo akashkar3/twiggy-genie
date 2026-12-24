@@ -9,7 +9,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from mcp.server.auth.provider import AccessToken, TokenVerifier
 from mcp.server.fastmcp import Context, FastMCP
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr
 from sqlalchemy.orm import Session
 
 from twiggy_genie.application.auth import AuthenticatedPrincipal, BearerTokenAuthenticator
@@ -20,6 +20,7 @@ from twiggy_genie.application.order_management import (
     ConfirmationOwnershipError,
     ConfirmationUsedError,
     EmptyCartError,
+    HighValueConfirmationRequiredError,
     InvalidOrderTransitionError,
     OrderNotFoundError,
     OrderOwnershipError,
@@ -36,7 +37,11 @@ from twiggy_genie.application.persistent_cart import (
 from twiggy_genie.data.repository import DatasetLoadError
 from twiggy_genie.db.models import UserProfile
 from twiggy_genie.db.session import get_session_factory
-from twiggy_genie.domain.policies import RestaurantClosedError
+from twiggy_genie.domain.policies import (
+    RestaurantClosedError,
+    resolve_profile_policy,
+    validate_profile_allergens,
+)
 
 
 class RemoteTokenVerifier(TokenVerifier):
@@ -153,10 +158,17 @@ def create_remote_mcp_server(ordering_service: OrderingService | None = None) ->
             effective_city = profile.city
             if city is not None and city.strip().casefold() != effective_city.strip().casefold():
                 return _error("invalid_argument", "city cannot differ from the profile city")
+            effective_diet, jain_only = resolve_profile_policy(
+                profile.diet,
+                requested_diet=(diet if diet is not None else None),
+            )
+            allergens = validate_profile_allergens(profile.allergens)
             restaurants = ordering.find_restaurants(
                 city=effective_city,
                 cuisine=cuisine,
-                diet=None if diet is None else diet,
+                diet=effective_diet,
+                excluded_allergens=allergens,
+                jain_only=jain_only,
             )
             return {
                 "ok": True,
@@ -192,15 +204,8 @@ def create_remote_mcp_server(ordering_service: OrderingService | None = None) ->
             principal = _principal_from_context(ctx)
             with get_session_factory()() as session:
                 profile = _profile(session, principal.user_id)
-            mapping = {
-                "veg": ("veg", False),
-                "eggetarian": ("egg", False),
-                "egg": ("egg", False),
-                "nonveg": ("nonveg", False),
-                "jain": ("veg", True),
-            }
-            diet, jain_only = mapping[profile.diet]
-            allergens = list(profile.allergens)
+            diet, jain_only = resolve_profile_policy(profile.diet)
+            allergens = list(validate_profile_allergens(profile.allergens))
             if excluded_allergens:
                 allergens.extend(excluded_allergens)
             dishes = ordering.get_menu(
@@ -304,8 +309,11 @@ def create_remote_mcp_server(ordering_service: OrderingService | None = None) ->
             return _remote_service_error(exc)
 
     @server.tool()
-    def preview_order(ctx: Context | None = None) -> dict[str, Any]:
-        """Preview and persist a 10-minute confirmation for the active cart."""
+    def preview_order(
+        high_value_confirmed: StrictBool = False,
+        ctx: Context | None = None,
+    ) -> dict[str, Any]:
+        """Preview, or explicitly confirm, the active cart snapshot."""
         try:
             if ctx is None:
                 raise PermissionError("Remote MCP context is required.")
@@ -313,7 +321,11 @@ def create_remote_mcp_server(ordering_service: OrderingService | None = None) ->
             with get_session_factory()() as session:
                 profile = _profile(session, principal.user_id)
                 service = PersistentOrderService(session, ordering)
-                preview = service.preview_order(principal.user_id, profile)
+                preview = service.preview_order(
+                    principal.user_id,
+                    profile,
+                    high_value_confirmed=high_value_confirmed,
+                )
                 session.commit()
             return {
                 "ok": True,
@@ -324,6 +336,8 @@ def create_remote_mcp_server(ordering_service: OrderingService | None = None) ->
                 "total_rupees": preview.total_rupees,
                 "currency": "INR",
                 "expires_at": preview.expires_at.isoformat(),
+                "high_value_confirmation_required": preview.high_value_confirmation_required,
+                "high_value_confirmed": preview.high_value_confirmed,
                 "items": [
                     {
                         "dish_id": item.dish_id,
@@ -456,6 +470,8 @@ def _remote_service_error(exc: Exception) -> dict[str, Any]:
         return _error("not_found", str(exc))
     if isinstance(exc, (TypeError, ValueError)):
         return _error("invalid_argument", str(exc))
+    if isinstance(exc, HighValueConfirmationRequiredError):
+        return _error("high_value_confirmation_required", str(exc))
     return _error("internal_error", "The MCP operation could not be completed.")
 
 

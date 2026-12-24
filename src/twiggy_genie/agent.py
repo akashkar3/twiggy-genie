@@ -504,7 +504,13 @@ async def run_agent_loop(
 
                     if preview_required_error is not None:
                         output = preview_required_error
-                    elif _is_cart_mutation(tool_name) and (
+                    elif (
+                        (_is_cart_mutation(tool_name))
+                        or (
+                            tool_name == "preview_order"
+                            and arguments.get("high_value_confirmed") is True
+                        )
+                    ) and (
                         approval_callback is None or not approval_callback(customer_request, call)
                     ):
                         output = _function_error(
@@ -634,6 +640,19 @@ def _preview_confirmation_ids(conversation_history: list[Any]) -> set[str]:
                 continue
             confirmation_id = payload.get("confirmation_id")
             if not isinstance(confirmation_id, str) or not confirmation_id.strip():
+                continue
+            total_rupees = payload.get("total_rupees")
+            high_value_confirmation_required = payload.get("high_value_confirmation_required")
+            high_value_confirmed = payload.get("high_value_confirmed")
+            if type(total_rupees) is not int:
+                continue
+            if type(high_value_confirmation_required) is not bool:
+                continue
+            if type(high_value_confirmed) is not bool:
+                continue
+            if high_value_confirmation_required != (total_rupees > 2000):
+                continue
+            if total_rupees > 2000 and high_value_confirmed is not True:
                 continue
             valid_by_confirmation_id.setdefault(confirmation_id.strip(), set()).add(call_id)
         elif name == "place_order" and payload.get("ok") is True:

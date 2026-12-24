@@ -15,7 +15,11 @@ from twiggy_genie.data.repository import DatasetLoadError
 from twiggy_genie.db.models import UserProfile
 from twiggy_genie.db.session import get_db_session
 from twiggy_genie.domain.models import Dish, Restaurant
-from twiggy_genie.domain.policies import DietaryPreference
+from twiggy_genie.domain.policies import (
+    DietaryPreference,
+    resolve_profile_policy,
+    validate_profile_allergens,
+)
 from twiggy_genie.schemas.catalog import (
     CatalogDiet,
     DishSummary,
@@ -25,8 +29,6 @@ from twiggy_genie.schemas.catalog import (
 )
 
 router = APIRouter(tags=["catalog"])
-
-_DIET_RANK = {"veg": 0, "egg": 1, "nonveg": 2}
 
 
 @dataclass(frozen=True)
@@ -39,21 +41,6 @@ class CatalogFilters:
     max_price_rupees: int | None
 
 
-def _map_diet(diet: str) -> tuple[DietaryPreference, bool]:
-    """Map profile/API vocabulary to the existing deterministic policy inputs."""
-    if diet == "veg":
-        return "veg", False
-    if diet == "eggetarian":
-        return "egg", False
-    if diet == "nonveg":
-        return "nonveg", False
-    if diet == "jain":
-        return "veg", True
-    if diet == "egg":
-        return "egg", False
-    raise ValueError("diet must be one of: veg, egg, nonveg, jain, eggetarian")
-
-
 def resolve_catalog_filters(
     profile: UserProfile,
     *,
@@ -63,17 +50,24 @@ def resolve_catalog_filters(
     max_price_rupees: int | None = None,
 ) -> CatalogFilters:
     """Combine query filters with a profile without allowing profile relaxation."""
-    profile_diet, profile_jain_only = _map_diet(profile.diet)
-    requested_policy_diet = profile_diet
-    requested_profile_jain = False
+    profile_diet, profile_jain_only = resolve_profile_policy(profile.diet)
+    effective_diet = profile_diet
+    effective_jain = profile_jain_only
     if requested_diet is not None:
-        requested_policy_diet, requested_profile_jain = _map_diet(requested_diet)
+        effective_diet, requested_jain = resolve_profile_policy(
+            profile.diet,
+            requested_diet=requested_diet,
+        )
+        effective_jain = profile_jain_only or requested_jain
+    else:
+        effective_jain = profile_jain_only
 
-    effective_diet = min((profile_diet, requested_policy_diet), key=lambda diet: _DIET_RANK[diet])
+    profile_allergens = validate_profile_allergens(profile.allergens)
+    requested_allergens = tuple(requested_excluded_allergens or ())
     return CatalogFilters(
         diet=effective_diet,
-        excluded_allergens=tuple(profile.allergens) + tuple(requested_excluded_allergens or ()),
-        jain_only=profile_jain_only or requested_profile_jain or requested_jain_only,
+        excluded_allergens=profile_allergens + requested_allergens,
+        jain_only=effective_jain or requested_jain_only,
         max_price_rupees=max_price_rupees,
     )
 

@@ -125,7 +125,7 @@ async def call_tool(server: Any, name: str, arguments: dict[str, object]) -> dic
 
 
 @pytest.mark.asyncio
-async def test_six_cart_tools_have_typed_schemas_and_no_price_inputs(server: Any) -> None:
+async def test_seven_cart_tools_have_typed_schemas_and_no_price_inputs(server: Any) -> None:
     async with create_connected_server_and_client_session(server._mcp_server) as session:
         result = await session.list_tools()
 
@@ -133,6 +133,7 @@ async def test_six_cart_tools_have_typed_schemas_and_no_price_inputs(server: Any
     cart_names = {
         "create_cart",
         "get_cart",
+        "calculate_cart_total",
         "add_to_cart",
         "update_cart_item",
         "remove_from_cart",
@@ -143,6 +144,7 @@ async def test_six_cart_tools_have_typed_schemas_and_no_price_inputs(server: Any
     expected_properties = {
         "create_cart": set(),
         "get_cart": {"cart_id"},
+        "calculate_cart_total": {"cart_id"},
         "add_to_cart": {"cart_id", "dish_id", "quantity"},
         "update_cart_item": {"cart_id", "dish_id", "quantity"},
         "remove_from_cart": {"cart_id", "dish_id"},
@@ -151,6 +153,7 @@ async def test_six_cart_tools_have_typed_schemas_and_no_price_inputs(server: Any
     expected_required = {
         "create_cart": set(),
         "get_cart": {"cart_id"},
+        "calculate_cart_total": {"cart_id"},
         "add_to_cart": {"cart_id", "dish_id"},
         "update_cart_item": {"cart_id", "dish_id", "quantity"},
         "remove_from_cart": {"cart_id", "dish_id"},
@@ -164,6 +167,61 @@ async def test_six_cart_tools_have_typed_schemas_and_no_price_inputs(server: Any
 
     assert tools["add_to_cart"].inputSchema["properties"]["quantity"]["type"] == "integer"
     assert tools["update_cart_item"].inputSchema["properties"]["quantity"]["type"] == "integer"
+    assert tools["calculate_cart_total"].inputSchema["properties"]["cart_id"]["type"] == "string"
+
+
+@pytest.mark.asyncio
+async def test_calculate_cart_total_uses_dataset_prices(server: Any) -> None:
+    cart_id = (await call_tool(server, "create_cart", {}))["cart"]["cart_id"]
+    await call_tool(
+        server,
+        "add_to_cart",
+        {"cart_id": cart_id, "dish_id": "D0001", "quantity": 2},
+    )
+    await call_tool(
+        server,
+        "add_to_cart",
+        {"cart_id": cart_id, "dish_id": "D0002", "quantity": 3},
+    )
+
+    result = await call_tool(server, "calculate_cart_total", {"cart_id": cart_id})
+
+    assert result == {
+        "ok": True,
+        "cart_id": cart_id,
+        "subtotal_rupees": 850,
+        "currency": "INR",
+    }
+
+
+@pytest.mark.asyncio
+async def test_calculate_cart_total_for_empty_cart_returns_zero(server: Any) -> None:
+    cart_id = (await call_tool(server, "create_cart", {}))["cart"]["cart_id"]
+
+    result = await call_tool(server, "calculate_cart_total", {"cart_id": cart_id})
+
+    assert result == {
+        "ok": True,
+        "cart_id": cart_id,
+        "subtotal_rupees": 0,
+        "currency": "INR",
+    }
+
+
+@pytest.mark.asyncio
+async def test_calculate_cart_total_unknown_cart_returns_cart_not_found(server: Any) -> None:
+    result = await call_tool(server, "calculate_cart_total", {"cart_id": "missing-cart"})
+
+    assert result["ok"] is False
+    assert result["error"]["code"] == "cart_not_found"
+
+
+@pytest.mark.asyncio
+async def test_calculate_cart_total_empty_cart_id_returns_invalid_argument(server: Any) -> None:
+    result = await call_tool(server, "calculate_cart_total", {"cart_id": ""})
+
+    assert result["ok"] is False
+    assert result["error"]["code"] == "invalid_argument"
 
 
 @pytest.mark.asyncio

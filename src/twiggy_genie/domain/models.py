@@ -2,7 +2,7 @@
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr
 
 
 class Restaurant(BaseModel):
@@ -28,19 +28,13 @@ class Dish(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    id: str
-    restaurant_id: str
-    name: str
+    id: StrictStr
+    restaurant_id: StrictStr
+    name: StrictStr
     veg_type: Literal["veg", "egg", "nonveg"]
-    jain_friendly: bool
-    spice_level: int = Field(ge=0, le=5)
-    allergens: list[str] = Field(default_factory=list)
-    price: int = Field(ge=0)
-    prep_minutes: int = Field(ge=0)
+    jain_friendly: StrictBool
+    spice_level: StrictInt = Field(ge=0, le=5)
+    allergens: list[StrictStr] | None = None
+    price: StrictInt = Field(ge=0)
+    prep_minutes: StrictInt = Field(ge=0)
     rating: float
-
-    @field_validator("allergens", mode="before")
-    @classmethod
-    def missing_allergens_are_empty(cls, value: object) -> object:
-        """Treat absent or null allergen data as no allergens listed."""
-        return [] if value is None else value

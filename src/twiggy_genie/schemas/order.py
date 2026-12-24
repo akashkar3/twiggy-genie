@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, StrictInt, StrictStr
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr
 
 OrderStatus = Literal[
     "PLACED",
@@ -16,9 +16,10 @@ OrderStatus = Literal[
 
 
 class OrderCreate(BaseModel):
-    """Empty order creation request; identity, prices, status and totals are server-derived."""
+    """Strict order request; a low-value order may use compatibility creation, high-value requires confirmation."""
 
     model_config = ConfigDict(extra="forbid", strict=True)
+    confirmation_id: StrictStr | None = Field(default=None, exclude=True)
 
 
 class OrderItemResponse(BaseModel):
@@ -65,3 +66,26 @@ class OrderListResponse(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     orders: list[OrderResponse]
+
+
+class OrderPreviewRequest(BaseModel):
+    """Explicit high-value consent request for previewing an active cart."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    high_value_confirmed: StrictBool = False
+
+
+class OrderPreviewResponse(BaseModel):
+    """Server-derived preview snapshot and confirmation state."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    confirmation_id: StrictStr
+    cart_id: StrictStr
+    restaurant_id: StrictStr
+    items: list[OrderItemResponse]
+    total_rupees: StrictInt
+    currency: Literal["INR"] = "INR"
+    delivery_address: StrictStr
+    expires_at: datetime
+    high_value_confirmation_required: StrictBool
+    high_value_confirmed: StrictBool

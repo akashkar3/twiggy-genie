@@ -91,7 +91,7 @@ async def call_tool(server: Any, name: str, arguments: dict[str, object]) -> dic
 
 
 @pytest.mark.asyncio
-async def test_all_eleven_tools_are_registered_with_typed_schemas(server: Any) -> None:
+async def test_all_twelve_tools_are_registered_with_typed_schemas(server: Any) -> None:
     async with create_connected_server_and_client_session(server._mcp_server) as session:
         result = await session.list_tools()
 
@@ -104,6 +104,7 @@ async def test_all_eleven_tools_are_registered_with_typed_schemas(server: Any) -
         "calculate_eta",
         "create_cart",
         "get_cart",
+        "calculate_cart_total",
         "add_to_cart",
         "update_cart_item",
         "remove_from_cart",
@@ -115,8 +116,13 @@ async def test_all_eleven_tools_are_registered_with_typed_schemas(server: Any) -
     assert total_schema["required"] == ["dish_id"]
 
     find_schema = tools["find_restaurants"].inputSchema
-    assert set(find_schema["properties"]) == {"city", "cuisine"}
+    assert set(find_schema["properties"]) == {"city", "cuisine", "diet"}
     assert "required" not in find_schema or find_schema["required"] == []
+    assert collect_enum_values(find_schema["properties"]["diet"]) == {
+        "veg",
+        "egg",
+        "nonveg",
+    }
 
     menu_schema = tools["get_menu"].inputSchema
     assert set(menu_schema["properties"]) == {
@@ -153,6 +159,39 @@ async def test_find_restaurants_returns_safe_serialized_data(server: Any) -> Non
     assert result["count"] == 2
     assert result["restaurants"][0]["id"] == "R001"
     assert "description" not in result["restaurants"][0]
+
+
+@pytest.mark.asyncio
+async def test_find_restaurants_filters_by_diet(server: Any) -> None:
+    result = await call_tool(server, "find_restaurants", {"city": "Bengaluru", "diet": "veg"})
+
+    assert result["ok"] is True
+    assert result["count"] == 1
+    assert [restaurant["id"] for restaurant in result["restaurants"]] == ["R001"]
+
+
+@pytest.mark.asyncio
+async def test_find_restaurants_diet_parameter_is_optional(server: Any) -> None:
+    result = await call_tool(server, "find_restaurants", {"city": "Bengaluru"})
+
+    assert result["ok"] is True
+    assert result["count"] == 2
+
+
+@pytest.mark.asyncio
+async def test_find_restaurants_rejects_invalid_diet_using_literal_schema(
+    server: Any,
+) -> None:
+    async with create_connected_server_and_client_session(server._mcp_server) as session:
+        result = await session.call_tool(
+            "find_restaurants", {"city": "No such city", "diet": "gluten-free"}
+        )
+
+    assert result.isError is True
+    assert result.content
+    assert "veg" in result.content[0].text
+    assert "egg" in result.content[0].text
+    assert "nonveg" in result.content[0].text
 
 
 @pytest.mark.asyncio

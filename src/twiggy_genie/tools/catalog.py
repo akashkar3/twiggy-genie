@@ -54,15 +54,20 @@ def register_catalog_tools(server: FastMCP, service: OrderingService) -> None:
     """Register the read-only Twiggy Genie tools on an MCP server instance."""
 
     @server.tool()
-    def find_restaurants(city: str | None = None, cuisine: str | None = None) -> dict[str, Any]:
-        """Find restaurants by optional exact city and cuisine filters.
+    def find_restaurants(
+        city: str | None = None,
+        cuisine: str | None = None,
+        diet: DietaryPreference | None = None,
+    ) -> dict[str, Any]:
+        """Find restaurants by city, cuisine, and optional menu diet eligibility.
 
         Closed restaurants are included because discovery is separate from
-        checking whether a restaurant can accept an order. Descriptions are
-        omitted so untrusted free text is not presented as agent instructions.
+        checking whether a restaurant can accept an order. When ``diet`` is
+        provided, a restaurant must have at least one eligible dish. Descriptions
+        are omitted so untrusted free text is not presented as agent instructions.
         """
         try:
-            restaurants = service.find_restaurants(city=city, cuisine=cuisine)
+            restaurants = service.find_restaurants(city=city, cuisine=cuisine, diet=diet)
         except (TypeError, ValueError) as exc:
             return _error("invalid_argument", str(exc))
         except DatasetLoadError as exc:

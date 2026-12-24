@@ -14,8 +14,14 @@ from twiggy_genie.api.routes.catalog import get_ordering_service
 from twiggy_genie.application.auth import AuthenticatedPrincipal
 from twiggy_genie.application.order_management import (
     CartAlreadyCheckedOutError,
+    ConfirmationCartChangedError,
+    ConfirmationExpiredError,
+    ConfirmationNotFoundError,
+    ConfirmationOwnershipError,
+    ConfirmationUsedError,
     DeliveryAddressRequiredError,
     EmptyCartError,
+    HighValueConfirmationRequiredError,
     InvalidOrderTransitionError,
     OrderDietaryRestrictionError,
     OrderNotFoundError,
@@ -25,7 +31,6 @@ from twiggy_genie.application.order_management import (
 )
 from twiggy_genie.application.ordering import CatalogItemNotFoundError, OrderingService
 from twiggy_genie.data.repository import DatasetLoadError
-from twiggy_genie.db.commerce_models import Order
 from twiggy_genie.db.models import UserProfile
 from twiggy_genie.db.session import get_db_session
 from twiggy_genie.domain.policies import RestaurantClosedError
@@ -33,6 +38,8 @@ from twiggy_genie.schemas.order import (
     OrderCreate,
     OrderItemResponse,
     OrderListResponse,
+    OrderPreviewRequest,
+    OrderPreviewResponse,
     OrderResponse,
     OrderTrackResponse,
 )
@@ -106,7 +113,61 @@ def _raise_order_error(exc: Exception) -> NoReturn:
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="The order request is invalid.",
         ) from exc
+    if isinstance(exc, (ConfirmationNotFoundError, ConfirmationOwnershipError)):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Order confirmation not found."
+        ) from exc
+    if isinstance(exc, ConfirmationExpiredError):
+        raise HTTPException(status_code=status.HTTP_410_GONE, detail=str(exc)) from exc
+    if isinstance(exc, (ConfirmationUsedError, ConfirmationCartChangedError)):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    if isinstance(exc, HighValueConfirmationRequiredError):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
+        ) from exc
     raise exc
+
+
+@router.post("/preview", response_model=OrderPreviewResponse)
+def preview_order(
+    principal: Annotated[AuthenticatedPrincipal, Depends(get_authenticated_principal)],
+    session: Annotated[Session, Depends(get_db_session)],
+    service: Annotated[PersistentOrderService, Depends(get_persistent_order_service)],
+    request: Annotated[OrderPreviewRequest | None, Body()] = None,
+) -> OrderPreviewResponse:
+    """Create a server-bound preview, with separate explicit high-value consent."""
+    try:
+        profile = _profile_for_user(session, principal)
+        high_value_confirmed = request.high_value_confirmed if request is not None else False
+        preview = service.preview_order(
+            principal.user_id,
+            profile,
+            high_value_confirmed=high_value_confirmed,
+        )
+        session.commit()
+        return OrderPreviewResponse(
+            confirmation_id=preview.confirmation_id,
+            cart_id=preview.cart_id,
+            restaurant_id=preview.restaurant_id,
+            items=[
+                OrderItemResponse(
+                    dish_id=item.dish_id,
+                    dish_name=item.dish_name,
+                    quantity=item.quantity,
+                    unit_price_rupees=item.unit_price_rupees,
+                    line_total_rupees=item.line_total_rupees,
+                )
+                for item in preview.items
+            ],
+            total_rupees=preview.total_rupees,
+            delivery_address=preview.delivery_address,
+            expires_at=preview.expires_at,
+            high_value_confirmation_required=preview.high_value_confirmation_required,
+            high_value_confirmed=preview.high_value_confirmed,
+        )
+    except Exception as exc:  # noqa: BLE001
+        session.rollback()
+        _raise_order_error(exc)
 
 
 @router.post("", response_model=OrderResponse, status_code=status.HTTP_201_CREATED)
@@ -119,7 +180,15 @@ def create_order(
     """Create an order only from the authenticated user's active persistent cart."""
     try:
         profile = _profile_for_user(session, principal)
-        order: Order = service.create_order(principal.user_id, profile)
+        if request is not None and request.confirmation_id:
+            confirmation_id = UUID(request.confirmation_id)
+            order = service.place_confirmed_order(
+                principal.user_id,
+                profile,
+                confirmation_id,
+            )
+        else:
+            order = service.create_order(principal.user_id, profile)
         summary = service.summarize(order)
         session.commit()
         return _order_response(summary)
@@ -131,6 +200,12 @@ def create_order(
         ValidationError,
         TypeError,
         ValueError,
+        ConfirmationNotFoundError,
+        ConfirmationOwnershipError,
+        ConfirmationExpiredError,
+        ConfirmationUsedError,
+        ConfirmationCartChangedError,
+        HighValueConfirmationRequiredError,
     ) as exc:
         session.rollback()
         _raise_order_error(exc)
