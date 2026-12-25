@@ -35,3 +35,37 @@ for this phase.
 
 See [docs/architecture.md](docs/architecture.md) for the package layers and
 planned request flow.
+
+## M6 evaluation framework
+
+Run the deterministic offline evaluation (no OpenAI key or network calls):
+
+```powershell
+py -3.13 -m twiggy_genie eval --mode offline --limit 40 --json-report evaluation-report.json
+```
+
+Run 25 or more scenarios with an explicit local limit:
+
+```powershell
+py -3.13 -m twiggy_genie eval --mode offline --limit 25 --json-report evaluation-offline.json
+```
+
+Live evaluation requires a running Twiggy API/MCP endpoint and `OPENAI_API_KEY`:
+
+```powershell
+py -3.13 -m twiggy_genie eval --mode live --limit 40 --api-url http://127.0.0.1:8000 --mcp-url http://127.0.0.1:8000/mcp --json-report evaluation-live.json
+```
+
+Optional usage-based cost estimation is available only with defensible per-million-token prices:
+
+
+
+The report includes timestamp, mode, executed/passed/failed counts, success percentage,
+policy violation categories, average tool calls, average latency, failure details,
+scenario IDs, and API cost status. Offline mode is deterministic and must not be interpreted
+as a live end-to-end success result. Live mode provisions a fresh evaluation token/profile
+for each scenario and never uses server-side policy bypasses. Tokens are not written to reports.
+
+API cost remains `unavailable` unless usage is returned by the API and both input/output
+pricing values are supplied. No pricing estimate is fabricated. Live failures and timeouts
+are reported as failed scenario executions.

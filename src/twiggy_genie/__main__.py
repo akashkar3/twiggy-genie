@@ -1,10 +1,17 @@
-"""Command-line entry point for the Twiggy Genie MCP server."""
+"""Command-line entry point for the Twiggy Genie MCP server and evaluation framework."""
 
-from twiggy_genie.server import create_server
+import sys
 
 
 def main() -> None:
-    """Run the MCP server over stdio for a local MCP host."""
+    """Run an evaluation subcommand or the MCP server by default."""
+    if len(sys.argv) > 1 and sys.argv[1] in {"eval", "evaluation"}:
+        from twiggy_genie.evaluation.cli import main as evaluation_main
+
+        raise SystemExit(evaluation_main(sys.argv[2:]))
+
+    from twiggy_genie.server import create_server
+
     create_server().run(transport="stdio")
 
 
