@@ -7,8 +7,7 @@ PostgreSQL-backed cart/order engine, an authenticated Streamable HTTP MCP server
 a multi-turn OpenAI Responses agent, deterministic safety guardrails, and an
 evaluation framework covering 40 intent scenarios.
 
-> **Deployment status:** No public deployment exists yet. This repository is
-> prepared for local execution and container packaging (`Dockerfile`).
+> **Deployment status:** Deployed and publicly accessible at https://twiggy-genie-olyy.onrender.com/. The application is hosted on Render and uses Neon PostgreSQL.
 
 ## Implemented Features
 
@@ -276,7 +275,7 @@ Set `PORT` if your host requires a port other than `8000`. Run
 
 ## Current Limitations
 
-- No public deployment URL is live.
+
 - No password-based auth endpoints (`register`/`login`/`logout`) or profile
   read/update REST routes (`GET`/`PATCH /api/profile`).
 - `TWIGGY_DATA_DIR` in `.env.example` is not currently read from the environment
