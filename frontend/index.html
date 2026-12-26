@@ -1,0 +1,438 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Twiggy Genie</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,700&family=Manrope:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="css/styles.css" />
+  </head>
+  <body>
+    <div class="atmosphere" aria-hidden="true"></div>
+
+    <header class="topbar">
+      <a class="brand-mark" href="#landing" aria-label="Twiggy Genie home">
+        <span class="brand-mark__glyph" aria-hidden="true"></span>
+        <span class="brand-mark__text">Twiggy Genie</span>
+      </a>
+      <nav id="app-nav" class="app-nav" hidden aria-label="Ordering">
+        <a href="#commerce">Browse</a>
+        <a href="#cart-panel">Cart</a>
+        <a href="#checkout">Checkout</a>
+        <a href="#orders">Orders</a>
+      </nav>
+      <div class="topbar__actions">
+        <p id="session-chip" class="session-chip" hidden>Session ready</p>
+        <button id="cart-toggle" class="cart-chip" type="button" hidden aria-controls="cart-panel">
+          Cart <span id="cart-count" class="cart-chip__count">0</span>
+        </button>
+      </div>
+    </header>
+
+    <main>
+      <section id="landing" class="hero" aria-labelledby="brand-title">
+        <div class="hero__copy">
+          <p class="brand-kicker">Twiggy Genie</p>
+          <h1 id="brand-title" class="hero__title">Order with taste and trust.</h1>
+          <p class="hero__lede">
+            A refined food-ordering experience for India AI Open Round 2—diet-aware,
+            city-locked, and powered by your Twiggy Genie API.
+          </p>
+          <div class="hero__actions">
+            <a class="btn btn--primary" href="#session">Start ordering session</a>
+            <a class="btn btn--ghost" href="#how-it-works">How it works</a>
+          </div>
+        </div>
+        <div class="hero__visual" aria-hidden="true">
+          <div class="hero-plate">
+            <div class="hero-plate__glow"></div>
+            <div class="hero-plate__ring"></div>
+            <div class="hero-plate__core"></div>
+          </div>
+        </div>
+      </section>
+
+      <section id="how-it-works" class="strip" aria-labelledby="how-title">
+        <h2 id="how-title" class="strip__title">How it works</h2>
+        <p class="strip__lede">
+          Create an evaluation session with your dietary profile, then browse and order
+          through the live FastAPI backend—no fabricated catalogs.
+        </p>
+      </section>
+
+      <section id="session" class="session" aria-labelledby="session-title">
+        <div class="session__intro">
+          <h2 id="session-title">Begin your session</h2>
+          <p>
+            Provision a fresh evaluation token with the fields the API expects. Your
+            bearer token stays in this browser tab only.
+          </p>
+        </div>
+
+        <div id="status-banner" class="banner" role="status" aria-live="polite" hidden></div>
+
+        <form id="session-form" class="session-form" novalidate>
+          <div class="field-grid">
+            <label class="field">
+              <span class="field__label">City</span>
+              <input
+                id="city"
+                name="city"
+                type="text"
+                maxlength="128"
+                required
+                autocomplete="address-level2"
+                placeholder="e.g. Bengaluru"
+              />
+            </label>
+
+            <label class="field">
+              <span class="field__label">Diet</span>
+              <select id="diet" name="diet" required>
+                <option value="veg">Vegetarian</option>
+                <option value="eggetarian">Eggetarian</option>
+                <option value="nonveg">Non-vegetarian</option>
+                <option value="jain">Jain</option>
+              </select>
+            </label>
+
+            <label class="field field--wide">
+              <span class="field__label">Allergens</span>
+              <input
+                id="allergens"
+                name="allergens"
+                type="text"
+                placeholder="Comma-separated, e.g. peanut, dairy"
+                autocomplete="off"
+              />
+              <span class="field__hint">Leave blank if none. Blank names are rejected by the API.</span>
+            </label>
+
+            <label class="field">
+              <span class="field__label">Budget (₹, optional)</span>
+              <input
+                id="budget"
+                name="budget"
+                type="number"
+                min="0"
+                step="1"
+                inputmode="numeric"
+                placeholder="e.g. 500"
+              />
+            </label>
+
+            <label class="field field--wide">
+              <span class="field__label">Delivery address (optional)</span>
+              <input
+                id="address"
+                name="address"
+                type="text"
+                maxlength="500"
+                autocomplete="street-address"
+                placeholder="Needed later to place an order"
+              />
+            </label>
+          </div>
+
+          <div class="session-form__footer">
+            <button id="submit-session" class="btn btn--primary" type="submit">
+              <span class="btn__label">Create evaluation session</span>
+              <span class="btn__spinner" aria-hidden="true"></span>
+            </button>
+            <button id="clear-session" class="btn btn--ghost" type="button" hidden>
+              End session
+            </button>
+          </div>
+        </form>
+
+        <div id="session-ready" class="session-ready" hidden>
+          <h3>Session active</h3>
+          <p id="session-summary" class="session-ready__summary"></p>
+          <p class="session-ready__note">
+            This web UI talks to the REST commerce API only. The conversational AI agent and
+            MCP server are separate entry points described in the README.
+          </p>
+          <div class="session-ready__actions">
+            <a class="btn btn--secondary" href="#commerce">Browse restaurants</a>
+            <a class="btn btn--secondary" href="#orders">View orders</a>
+            <button id="ping-health" class="btn btn--secondary" type="button">
+              Check API health
+            </button>
+            <button id="end-session" class="btn btn--ghost" type="button">
+              End session
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <section id="commerce" class="commerce" hidden aria-labelledby="commerce-title">
+        <div class="commerce__intro">
+          <h2 id="commerce-title">Discover &amp; cart</h2>
+          <p>
+            Live catalog and cart data from your authenticated API—city-locked to your
+            evaluation profile.
+          </p>
+        </div>
+
+        <div id="commerce-banner" class="banner" role="status" aria-live="polite" hidden></div>
+
+        <div class="commerce-layout">
+          <div class="commerce-main">
+            <section class="panel" aria-labelledby="restaurants-title">
+              <div class="panel__head">
+                <h3 id="restaurants-title">Restaurants</h3>
+                <p id="restaurants-meta" class="panel__meta"></p>
+              </div>
+
+              <form id="restaurant-filters" class="filter-form" novalidate>
+                <div class="field-grid field-grid--filters">
+                  <label class="field">
+                    <span class="field__label">Search name</span>
+                    <input id="restaurant-search" type="search" placeholder="Filter loaded results" />
+                  </label>
+                  <label class="field">
+                    <span class="field__label">Cuisine</span>
+                    <input id="filter-cuisine" name="cuisine" type="text" maxlength="128" placeholder="Exact cuisine" />
+                  </label>
+                  <label class="field">
+                    <span class="field__label">Diet</span>
+                    <select id="filter-diet" name="diet">
+                      <option value="">Profile default</option>
+                      <option value="veg">veg</option>
+                      <option value="egg">egg</option>
+                      <option value="eggetarian">eggetarian</option>
+                      <option value="nonveg">nonveg</option>
+                      <option value="jain">jain</option>
+                    </select>
+                  </label>
+                  <label class="field">
+                    <span class="field__label">Max dish price (₹)</span>
+                    <input id="filter-max-price" name="max_price_rupees" type="number" min="0" step="1" inputmode="numeric" />
+                  </label>
+                  <label class="field field--wide">
+                    <span class="field__label">Excluded allergens</span>
+                    <input id="filter-allergens" name="excluded_allergens" type="text" placeholder="Comma-separated" />
+                  </label>
+                  <label class="field field--check">
+                    <input id="filter-jain-only" name="jain_only" type="checkbox" />
+                    <span>Jain only</span>
+                  </label>
+                </div>
+                <div class="filter-form__actions">
+                  <button class="btn btn--primary" type="submit">
+                    <span class="btn__label">Apply filters</span>
+                    <span class="btn__spinner" aria-hidden="true"></span>
+                  </button>
+                </div>
+              </form>
+
+              <div id="restaurants-status" class="state-line" aria-live="polite">Sign in to load restaurants.</div>
+              <ul id="restaurant-list" class="result-list"></ul>
+            </section>
+
+            <section id="menu-panel" class="panel" aria-labelledby="menu-title" hidden>
+              <div class="panel__head">
+                <h3 id="menu-title">Menu</h3>
+                <button id="menu-back" class="btn btn--ghost btn--compact" type="button">Back to list</button>
+              </div>
+              <p id="menu-restaurant" class="panel__meta"></p>
+
+              <form id="menu-filters" class="filter-form" novalidate>
+                <div class="field-grid field-grid--filters">
+                  <label class="field">
+                    <span class="field__label">Diet</span>
+                    <select id="menu-diet" name="diet">
+                      <option value="">Profile default</option>
+                      <option value="veg">veg</option>
+                      <option value="egg">egg</option>
+                      <option value="eggetarian">eggetarian</option>
+                      <option value="nonveg">nonveg</option>
+                      <option value="jain">jain</option>
+                    </select>
+                  </label>
+                  <label class="field">
+                    <span class="field__label">Max price (₹)</span>
+                    <input id="menu-max-price" name="max_price_rupees" type="number" min="0" step="1" inputmode="numeric" />
+                  </label>
+                  <label class="field">
+                    <span class="field__label">Spice min</span>
+                    <input id="menu-spice-min" name="spice_min" type="number" min="0" max="5" step="1" inputmode="numeric" />
+                  </label>
+                  <label class="field">
+                    <span class="field__label">Spice max</span>
+                    <input id="menu-spice-max" name="spice_max" type="number" min="0" max="5" step="1" inputmode="numeric" />
+                  </label>
+                  <label class="field field--wide">
+                    <span class="field__label">Excluded allergens</span>
+                    <input id="menu-allergens" name="excluded_allergens" type="text" placeholder="Comma-separated" />
+                  </label>
+                  <label class="field field--check">
+                    <input id="menu-jain-only" name="jain_only" type="checkbox" />
+                    <span>Jain only</span>
+                  </label>
+                </div>
+                <div class="filter-form__actions">
+                  <button class="btn btn--primary" type="submit">
+                    <span class="btn__label">Filter menu</span>
+                    <span class="btn__spinner" aria-hidden="true"></span>
+                  </button>
+                </div>
+              </form>
+
+              <div id="menu-status" class="state-line" aria-live="polite"></div>
+              <ul id="dish-list" class="result-list"></ul>
+            </section>
+          </div>
+
+          <aside id="cart-panel" class="panel panel--cart" aria-labelledby="cart-title">
+            <div class="panel__head">
+              <h3 id="cart-title">Cart</h3>
+              <button id="cart-refresh" class="btn btn--ghost btn--compact" type="button">Refresh</button>
+            </div>
+            <div id="cart-budget-warning" class="banner banner--warning" hidden></div>
+            <div id="cart-status" class="state-line" aria-live="polite">Cart is empty until you add a dish.</div>
+            <ul id="cart-items" class="cart-list"></ul>
+            <div id="cart-summary" class="cart-summary" hidden>
+              <p><span>Subtotal</span><strong id="cart-subtotal">₹0</strong></p>
+              <p><span>Default budget</span><strong id="cart-budget">—</strong></p>
+              <p class="cart-summary__meta" id="cart-restaurant-id"></p>
+            </div>
+            <div class="cart-actions">
+              <a class="btn btn--primary" href="#checkout">Go to checkout</a>
+              <button id="cart-clear" class="btn btn--ghost" type="button" disabled>Clear cart</button>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <section id="checkout" class="commerce commerce--checkout" hidden aria-labelledby="checkout-title">
+        <div class="commerce__intro">
+          <h2 id="checkout-title">Checkout</h2>
+          <p>
+            Preview is server-authoritative. Orders place only after you confirm—never
+            automatically.
+          </p>
+        </div>
+
+        <div id="checkout-banner" class="banner" role="status" aria-live="polite" hidden></div>
+
+        <div class="panel">
+          <div class="panel__head">
+            <h3>Order preview</h3>
+            <button id="preview-order" class="btn btn--secondary btn--compact" type="button">
+              <span class="btn__label">Preview order</span>
+              <span class="btn__spinner" aria-hidden="true"></span>
+            </button>
+          </div>
+
+          <div id="checkout-empty" class="state-line">
+            Preview your cart to review items, total, delivery address, and expiry before placing.
+          </div>
+
+          <div id="checkout-preview" hidden>
+            <div id="checkout-budget-warning" class="banner banner--warning" hidden></div>
+            <div id="checkout-high-value" class="banner banner--warning" hidden></div>
+
+            <dl class="preview-facts">
+              <div>
+                <dt>Total</dt>
+                <dd id="preview-total">—</dd>
+              </div>
+              <div>
+                <dt>Delivery address</dt>
+                <dd id="preview-address">—</dd>
+              </div>
+              <div>
+                <dt>Preview expires</dt>
+                <dd id="preview-expires">—</dd>
+              </div>
+              <div>
+                <dt>Confirmation id</dt>
+                <dd id="preview-confirmation" class="mono">—</dd>
+              </div>
+              <div>
+                <dt>Default budget</dt>
+                <dd id="preview-budget">—</dd>
+              </div>
+              <div>
+                <dt>Restaurant</dt>
+                <dd id="preview-restaurant" class="mono">—</dd>
+              </div>
+            </dl>
+
+            <h4 class="preview-items-title">Items</h4>
+            <ul id="preview-items" class="result-list"></ul>
+
+            <div class="checkout-actions">
+              <button id="confirm-high-value" class="btn btn--secondary" type="button" hidden>
+                Confirm high-value order (&gt; ₹2,000)
+              </button>
+              <button id="place-order" class="btn btn--primary" type="button" disabled>
+                <span class="btn__label">Place order</span>
+                <span class="btn__spinner" aria-hidden="true"></span>
+              </button>
+              <button id="refresh-preview" class="btn btn--ghost" type="button">
+                Refresh preview
+              </button>
+            </div>
+            <p id="checkout-place-hint" class="field__hint">
+              Place order stays disabled until preview is ready (and high-value consent when required).
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <section id="orders" class="commerce commerce--orders" hidden aria-labelledby="orders-title">
+        <div class="commerce__intro">
+          <h2 id="orders-title">Your orders</h2>
+          <p>History, detail, tracking, and cancellation from the authenticated orders API.</p>
+        </div>
+
+        <div id="orders-banner" class="banner" role="status" aria-live="polite" hidden></div>
+
+        <div class="commerce-layout commerce-layout--orders">
+          <section class="panel" aria-labelledby="orders-list-title">
+            <div class="panel__head">
+              <h3 id="orders-list-title">History</h3>
+              <button id="orders-refresh" class="btn btn--ghost btn--compact" type="button">
+                Refresh
+              </button>
+            </div>
+            <div id="orders-status" class="state-line" aria-live="polite">No orders loaded yet.</div>
+            <ul id="orders-list" class="result-list"></ul>
+          </section>
+
+          <section id="order-detail-panel" class="panel" aria-labelledby="order-detail-title" hidden>
+            <div class="panel__head">
+              <h3 id="order-detail-title">Order detail</h3>
+              <button id="order-detail-close" class="btn btn--ghost btn--compact" type="button">
+                Close
+              </button>
+            </div>
+            <div id="order-detail-status" class="state-line" aria-live="polite"></div>
+            <div id="order-detail-body"></div>
+            <div class="checkout-actions">
+              <button id="order-track" class="btn btn--secondary" type="button">Track status</button>
+              <button id="order-cancel" class="btn btn--secondary" type="button">Cancel order</button>
+            </div>
+            <div id="order-track-result" class="track-result" hidden></div>
+          </section>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <p>
+        Twiggy Genie · India AI Open Round 2 · Serve UI + API at
+        <code>http://127.0.0.1:8000/</code>
+      </p>
+    </footer>
+
+    <script type="module" src="js/app.js"></script>
+  </body>
+</html>

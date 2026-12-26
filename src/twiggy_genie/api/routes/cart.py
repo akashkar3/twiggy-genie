@@ -69,11 +69,19 @@ def _cart_response(summary: CartSummary) -> CartResponse:
             for line in summary.items
         ],
         subtotal_rupees=summary.subtotal_rupees,
+        default_budget_rupees=summary.default_budget_rupees,
+        exceeds_default_budget=summary.exceeds_default_budget,
     )
 
 
-def _finish_operation(session: Session, service: PersistentCartService, cart: Cart) -> CartResponse:
-    response = _cart_response(service.summarize(cart))
+def _finish_operation(
+    session: Session,
+    service: PersistentCartService,
+    cart: Cart,
+    *,
+    profile: UserProfile | None = None,
+) -> CartResponse:
+    response = _cart_response(service.summarize(cart, profile=profile))
     session.commit()
     return response
 
@@ -113,9 +121,9 @@ def create_or_get_cart(
 ) -> CartResponse:
     """Return the user's active cart, creating it if necessary."""
     try:
-        _profile_for_user(session, principal)
+        profile = _profile_for_user(session, principal)
         cart = service.get_active_cart(principal.user_id, create=True)
-        return _finish_operation(session, service, cart)
+        return _finish_operation(session, service, cart, profile=profile)
     except (
         ActiveCartNotFoundError,
         CatalogItemNotFoundError,
@@ -136,9 +144,9 @@ def get_cart(
 ) -> CartResponse:
     """Return the authenticated user's active cart."""
     try:
-        _profile_for_user(session, principal)
+        profile = _profile_for_user(session, principal)
         cart = service.get_active_cart(principal.user_id)
-        return _cart_response(service.summarize(cart))
+        return _cart_response(service.summarize(cart, profile=profile))
     except (
         ActiveCartNotFoundError,
         CatalogItemNotFoundError,
@@ -163,7 +171,7 @@ def add_cart_item(
     try:
         profile = _profile_for_user(session, principal)
         cart = service.add_item(principal.user_id, profile, request.dish_id, request.quantity)
-        return _finish_operation(session, service, cart)
+        return _finish_operation(session, service, cart, profile=profile)
     except (
         ActiveCartNotFoundError,
         PersistentCartItemNotFoundError,
@@ -192,7 +200,7 @@ def update_cart_item(
     try:
         profile = _profile_for_user(session, principal)
         cart = service.update_item(principal.user_id, profile, dish_id, request.quantity)
-        return _finish_operation(session, service, cart)
+        return _finish_operation(session, service, cart, profile=profile)
     except (
         ActiveCartNotFoundError,
         PersistentCartItemNotFoundError,
@@ -218,8 +226,9 @@ def remove_cart_item(
 ) -> CartResponse:
     """Remove a cart item without requiring its restaurant to still be open."""
     try:
+        profile = _profile_for_user(session, principal)
         cart = service.remove_item(principal.user_id, dish_id)
-        return _finish_operation(session, service, cart)
+        return _finish_operation(session, service, cart, profile=profile)
     except (
         ActiveCartNotFoundError,
         PersistentCartItemNotFoundError,
@@ -242,8 +251,9 @@ def clear_cart(
 ) -> CartResponse:
     """Remove every item from the authenticated user's active cart."""
     try:
+        profile = _profile_for_user(session, principal)
         cart = service.clear_cart(principal.user_id)
-        return _finish_operation(session, service, cart)
+        return _finish_operation(session, service, cart, profile=profile)
     except (
         ActiveCartNotFoundError,
         CatalogItemNotFoundError,

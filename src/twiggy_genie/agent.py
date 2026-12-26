@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from enum import Enum
 from typing import Any
@@ -155,14 +155,36 @@ def classify_request_intent(request: str) -> RequestIntent:
     return RequestIntent.ORDINARY
 
 
+RESTAURANT_DISCOVERY_TOOL_NAMES = ("search_restaurants", "find_restaurants")
+
+
+def resolve_discovery_tool_name(
+    available_tools: Collection[str] | None,
+) -> str | None:
+    """Return the available restaurant discovery tool name, preferring remote MCP."""
+    if available_tools is None:
+        return "find_restaurants"
+    for candidate in RESTAURANT_DISCOVERY_TOOL_NAMES:
+        if candidate in available_tools:
+            return candidate
+    return None
+
+
 def select_tool_choice(
-    intent: RequestIntent, *, discovery_dispatched: bool = False
+    intent: RequestIntent,
+    *,
+    discovery_dispatched: bool = False,
+    discovery_tool_name: str | None = "find_restaurants",
 ) -> str | dict[str, str]:
     """Choose the Responses tool policy for the request's current state."""
     if intent is RequestIntent.ORDINARY:
         return "none"
-    if intent is RequestIntent.RESTAURANT_DISCOVERY and not discovery_dispatched:
-        return {"type": "function", "name": "find_restaurants"}
+    if (
+        intent is RequestIntent.RESTAURANT_DISCOVERY
+        and not discovery_dispatched
+        and discovery_tool_name is not None
+    ):
+        return {"type": "function", "name": discovery_tool_name}
     return "auto"
 
 
@@ -422,6 +444,7 @@ async def run_agent_loop(
     executed because there would be no remaining response call to process results.
     """
     intent = classify_request_intent(customer_request)
+    discovery_tool_name = resolve_discovery_tool_name(mcp_tools_by_name)
     discovery_dispatched = False
     if conversation_history is None:
         conversation_history = []
@@ -436,7 +459,11 @@ async def run_agent_loop(
             instructions=AGENT_INSTRUCTIONS,
             input=conversation_history,
             tools=openai_tools,
-            tool_choice=select_tool_choice(intent, discovery_dispatched=discovery_dispatched),
+            tool_choice=select_tool_choice(
+                intent,
+                discovery_dispatched=discovery_dispatched,
+                discovery_tool_name=discovery_tool_name,
+            ),
             parallel_tool_calls=False,
         )
         status = getattr(response, "status", None)
@@ -522,7 +549,7 @@ async def run_agent_loop(
                             normalized_arguments = normalize_mcp_arguments(tool, arguments)
                             if (
                                 intent is RequestIntent.RESTAURANT_DISCOVERY
-                                and tool_name == "find_restaurants"
+                                and tool_name in RESTAURANT_DISCOVERY_TOOL_NAMES
                             ):
                                 discovery_dispatched = True
                             print(

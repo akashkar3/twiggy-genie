@@ -157,6 +157,25 @@ def calculate_eta_minutes(dish: Dish, travel_minutes: int | None = None) -> int 
     return dish.prep_minutes + travel_minutes
 
 
+def evaluate_budget_status(
+    total_rupees: int,
+    default_budget_rupees: int | None,
+) -> tuple[int | None, bool]:
+    """Evaluate a soft default-budget recommendation without blocking orders.
+
+    Returns ``(default_budget_rupees, exceeds_default_budget)``. Mandatory
+    high-value confirmation remains completely independent of user budgets.
+    """
+    if type(total_rupees) is not int or total_rupees < 0:
+        raise ValueError("total_rupees must be a non-negative integer")
+    if default_budget_rupees is not None and (
+        type(default_budget_rupees) is not int or default_budget_rupees < 0
+    ):
+        raise ValueError("default_budget_rupees must be a non-negative integer")
+    exceeds = default_budget_rupees is not None and total_rupees > default_budget_rupees
+    return default_budget_rupees, exceeds
+
+
 def validate_profile_allergens(allergens: object) -> tuple[str, ...]:
     """Return normalized profile allergens or reject malformed safety metadata."""
     if isinstance(allergens, str) or not isinstance(allergens, (list, tuple, set, frozenset)):

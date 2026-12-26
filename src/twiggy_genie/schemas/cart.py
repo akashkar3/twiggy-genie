@@ -2,7 +2,7 @@
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr, field_validator
 
 
 class CartItemCreate(BaseModel):
@@ -53,3 +53,5 @@ class CartResponse(BaseModel):
     items: list[CartLineResponse]
     subtotal_rupees: StrictInt
     currency: Literal["INR"] = "INR"
+    default_budget_rupees: StrictInt | None = None
+    exceeds_default_budget: StrictBool = False

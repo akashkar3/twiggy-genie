@@ -15,6 +15,7 @@ from twiggy_genie.application.ordering import OrderingService
 from twiggy_genie.db.commerce_models import Cart, Order, OrderConfirmation, OrderItem
 from twiggy_genie.db.models import UserProfile
 from twiggy_genie.domain.policies import (
+    evaluate_budget_status,
     filter_dishes,
     resolve_profile_policy,
     validate_profile_allergens,
@@ -90,6 +91,8 @@ class OrderPreviewSummary:
     expires_at: datetime
     high_value_confirmation_required: bool
     high_value_confirmed: bool
+    default_budget_rupees: int | None = None
+    exceeds_default_budget: bool = False
 
 
 class PersistentOrderService:
@@ -348,6 +351,7 @@ class PersistentOrderService:
             raise DeliveryAddressRequiredError(
                 "A delivery address is required before placing an order."
             )
+        budget_limit, exceeds_budget = evaluate_budget_status(total, profile.default_budget_rupees)
         return OrderPreviewSummary(
             confirmation_id=str(confirmation.id),
             cart_id=str(cart.id),
@@ -358,6 +362,8 @@ class PersistentOrderService:
             expires_at=confirmation.expires_at,
             high_value_confirmation_required=high_value_confirmation_required,
             high_value_confirmed=high_value_confirmed,
+            default_budget_rupees=budget_limit,
+            exceeds_default_budget=exceeds_budget,
         )
 
     def place_confirmed_order(

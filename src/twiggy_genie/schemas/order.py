@@ -89,3 +89,5 @@ class OrderPreviewResponse(BaseModel):
     expires_at: datetime
     high_value_confirmation_required: StrictBool
     high_value_confirmed: StrictBool
+    default_budget_rupees: StrictInt | None = None
+    exceeds_default_budget: StrictBool = False

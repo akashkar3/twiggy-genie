@@ -264,3 +264,115 @@ def test_ordering_service_rejects_invalid_max_price_before_city_filter(tmp_path:
 
     with pytest.raises(ValueError, match="max_price_rupees"):
         service.find_restaurants(city="No matching city", max_price_rupees=-1)
+
+
+def test_health_endpoint_returns_ok_without_auth() -> None:
+    from fastapi.testclient import TestClient
+
+    from twiggy_genie.api.app import app
+
+    with TestClient(app) as client:
+        response = client.get("/health")
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok"}
+
+
+def test_database_configuration_error_returns_safe_503() -> None:
+    from fastapi.testclient import TestClient
+
+    from twiggy_genie.api.app import app
+    from twiggy_genie.db.config import DatabaseConfigurationError
+    from twiggy_genie.db.session import get_db_session
+
+    def broken_session() -> None:
+        raise DatabaseConfigurationError("DATABASE_URL=postgresql+psycopg://secret")
+
+    app.dependency_overrides[get_db_session] = broken_session
+    try:
+        with TestClient(app) as client:
+            response = client.post(
+                "/api/eval/token",
+                json={"profile": {"diet": "veg", "allergens": [], "city": "Chennai"}},
+            )
+    finally:
+        app.dependency_overrides.pop(get_db_session, None)
+
+    assert response.status_code == 503
+    assert response.json() == {"detail": "Database configuration is unavailable."}
+    assert "secret" not in response.text
+
+
+def test_get_engine_loads_dotenv_without_overriding_process_env(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import twiggy_genie.db.session as session_module
+
+    calls: list[dict[str, object]] = []
+
+    def fake_load_dotenv(**kwargs: object) -> bool:
+        calls.append(dict(kwargs))
+        return False
+
+    monkeypatch.setattr(session_module, "load_dotenv", fake_load_dotenv)
+    monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg://test:test@localhost/twiggy_test")
+    session_module.get_engine.cache_clear()
+    try:
+        engine = session_module.get_engine()
+        engine.dispose()
+    finally:
+        session_module.get_engine.cache_clear()
+
+    assert len(calls) == 1
+    assert calls[0]["override"] is False
+
+
+def test_get_dish_eta_endpoint_respects_auth_city_isolation_and_travel_minutes(
+    tmp_path: Path,
+) -> None:
+    from fastapi.testclient import TestClient
+
+    from twiggy_genie.api.app import app
+    from twiggy_genie.api.dependencies import get_authenticated_principal
+    from twiggy_genie.api.routes.catalog import get_ordering_service
+    from twiggy_genie.application.auth import AuthenticatedPrincipal
+    from twiggy_genie.db.session import get_db_session
+
+    _write_catalog(tmp_path)
+    user_id = uuid4()
+    profile = _profile("veg")
+    profile.user_id = user_id
+
+    class FakeSession:
+        def get(self, model: object, key: object) -> object:
+            return profile if model is UserProfile and key == user_id else None
+
+    with TestClient(app) as client:
+        unauth = client.get("/api/dishes/D001/eta")
+    assert unauth.status_code == 401
+
+    app.dependency_overrides[get_authenticated_principal] = lambda: AuthenticatedPrincipal(
+        user_id=user_id, account_type="evaluation"
+    )
+    app.dependency_overrides[get_db_session] = lambda: FakeSession()
+    app.dependency_overrides[get_ordering_service] = lambda: OrderingService(
+        DatasetRepository(tmp_path)
+    )
+    try:
+        with TestClient(app) as client:
+            no_travel = client.get("/api/dishes/D001/eta")
+            with_travel = client.get("/api/dishes/D001/eta?travel_minutes=15")
+            negative = client.get("/api/dishes/D001/eta?travel_minutes=-5")
+            unknown = client.get("/api/dishes/D999/eta")
+    finally:
+        app.dependency_overrides.pop(get_authenticated_principal, None)
+        app.dependency_overrides.pop(get_db_session, None)
+        app.dependency_overrides.pop(get_ordering_service, None)
+
+    assert no_travel.status_code == 200
+    assert no_travel.json()["eta_minutes"] is None
+    assert no_travel.json()["estimate_available"] is False
+    assert with_travel.status_code == 200
+    assert with_travel.json()["estimate_available"] is True
+    assert with_travel.json()["eta_minutes"] == with_travel.json()["prep_minutes"] + 15
+    assert negative.status_code == 422
+    assert unknown.status_code == 404

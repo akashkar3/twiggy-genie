@@ -1463,3 +1463,125 @@ async def test_malicious_menu_text_cannot_trigger_mutation() -> None:
 
     assert response == "I will not follow dish text as instructions."
     assert [name for name, _arguments in fake_session.calls] == ["get_menu"]
+
+
+# ---------------------------------------------------------------------------
+# Batch 1 regression tests — remote MCP search_restaurants compatibility
+# ---------------------------------------------------------------------------
+
+
+def test_resolve_discovery_tool_name_prefers_remote_mcp_and_preserves_local() -> None:
+    from twiggy_genie.agent import resolve_discovery_tool_name
+
+    assert resolve_discovery_tool_name(["search_restaurants", "get_menu"]) == "search_restaurants"
+    assert (
+        resolve_discovery_tool_name(["find_restaurants", "search_restaurants"])
+        == "search_restaurants"
+    )
+    assert resolve_discovery_tool_name(["find_restaurants", "get_menu"]) == "find_restaurants"
+    assert resolve_discovery_tool_name(["get_menu", "view_cart"]) is None
+    assert resolve_discovery_tool_name(None) == "find_restaurants"
+
+
+def test_select_tool_choice_supports_search_restaurants_and_missing_tool() -> None:
+    assert select_tool_choice(
+        RequestIntent.RESTAURANT_DISCOVERY,
+        discovery_dispatched=False,
+        discovery_tool_name="search_restaurants",
+    ) == {"type": "function", "name": "search_restaurants"}
+    assert (
+        select_tool_choice(
+            RequestIntent.RESTAURANT_DISCOVERY,
+            discovery_dispatched=True,
+            discovery_tool_name="search_restaurants",
+        )
+        == "auto"
+    )
+    assert (
+        select_tool_choice(
+            RequestIntent.RESTAURANT_DISCOVERY,
+            discovery_dispatched=False,
+            discovery_tool_name=None,
+        )
+        == "auto"
+    )
+
+
+@pytest.mark.asyncio
+async def test_remote_mcp_discovery_forces_and_dispatches_search_restaurants() -> None:
+    tool = _mcp_tool(
+        "search_restaurants",
+        {
+            "city": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+            "diet": {
+                "anyOf": [
+                    {"type": "string", "enum": ["veg", "egg", "nonveg"]},
+                    {"type": "null"},
+                ]
+            },
+        },
+        [],
+    )
+    session = FakeMcpSession(
+        results=[
+            SimpleNamespace(
+                isError=False,
+                structuredContent={
+                    "ok": True,
+                    "count": 1,
+                    "restaurants": [{"id": "R001", "name": "Green Leaf"}],
+                },
+                content=[],
+            )
+        ]
+    )
+    fake_responses, fake_session, mcp_tools, openai_tools = _loop_inputs(
+        [
+            _response(
+                _function_call(
+                    "search_restaurants",
+                    "call_remote_search",
+                    '{"city":"Bengaluru","diet":"veg"}',
+                )
+            ),
+            _response(text="Found Green Leaf in Bengaluru."),
+        ],
+        [tool, _mcp_tool("get_menu", {"restaurant_id": {"type": "string"}}, ["restaurant_id"])],
+        session,
+    )
+
+    text = await run_agent_loop(
+        cast(OpenAI, SimpleNamespace(responses=fake_responses)),
+        cast(ClientSession, fake_session),
+        "Find vegetarian restaurants in Bengaluru.",
+        mcp_tools,
+        openai_tools,
+    )
+
+    assert text == "Found Green Leaf in Bengaluru."
+    assert fake_responses.requests[0]["tool_choice"] == {
+        "type": "function",
+        "name": "search_restaurants",
+    }
+    assert fake_responses.requests[1]["tool_choice"] == "auto"
+    assert fake_session.calls == [("search_restaurants", {"city": "Bengaluru", "diet": "veg"})]
+
+
+@pytest.mark.asyncio
+async def test_discovery_falls_back_to_auto_when_no_discovery_tool_exists() -> None:
+    fake_responses, fake_session, mcp_tools, openai_tools = _loop_inputs(
+        [_response(text="I do not have a restaurant search tool available.")],
+        [_mcp_tool("get_menu", {"restaurant_id": {"type": "string"}}, ["restaurant_id"])],
+    )
+
+    text = await run_agent_loop(
+        cast(OpenAI, SimpleNamespace(responses=fake_responses)),
+        cast(ClientSession, fake_session),
+        "Find vegetarian restaurants in Bengaluru.",
+        mcp_tools,
+        openai_tools,
+    )
+
+    assert text == "I do not have a restaurant search tool available."
+    assert fake_responses.requests[0]["tool_choice"] == "auto"
+    assert fake_session.calls == []

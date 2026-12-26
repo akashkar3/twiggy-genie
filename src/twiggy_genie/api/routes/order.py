@@ -164,6 +164,8 @@ def preview_order(
             expires_at=preview.expires_at,
             high_value_confirmation_required=preview.high_value_confirmation_required,
             high_value_confirmed=preview.high_value_confirmed,
+            default_budget_rupees=preview.default_budget_rupees,
+            exceeds_default_budget=preview.exceeds_default_budget,
         )
     except Exception as exc:  # noqa: BLE001
         session.rollback()

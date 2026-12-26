@@ -16,6 +16,7 @@ from twiggy_genie.db.models import UserProfile
 from twiggy_genie.domain.cart import CartItem as CartItemInput
 from twiggy_genie.domain.models import Dish
 from twiggy_genie.domain.policies import (
+    evaluate_budget_status,
     filter_dishes,
     resolve_profile_policy,
     validate_profile_allergens,
@@ -58,6 +59,8 @@ class CartSummary:
     status: str
     items: tuple[CartLineSummary, ...]
     subtotal_rupees: int
+    default_budget_rupees: int | None = None
+    exceeds_default_budget: bool = False
 
 
 class PersistentCartService:
@@ -163,7 +166,7 @@ class PersistentCartService:
         self.session.flush()
         return cart
 
-    def summarize(self, cart: Cart) -> CartSummary:
+    def summarize(self, cart: Cart, *, profile: UserProfile | None = None) -> CartSummary:
         """Calculate line totals only from current dataset prices and names."""
         lines: list[CartLineSummary] = []
         for item in sorted(cart.items, key=lambda current: current.dish_id):
@@ -182,12 +185,22 @@ class PersistentCartService:
                     line_total_rupees=line_total,
                 )
             )
+        subtotal = sum(line.line_total_rupees for line in lines)
+        budget_limit: int | None = None
+        exceeds_budget = False
+        if profile is not None:
+            self._ensure_profile_owner(profile, cart.user_id)
+            budget_limit, exceeds_budget = evaluate_budget_status(
+                subtotal, profile.default_budget_rupees
+            )
         return CartSummary(
             cart_id=str(cart.id),
             restaurant_id=cart.restaurant_id,
             status=cart.status,
             items=tuple(lines),
-            subtotal_rupees=sum(line.line_total_rupees for line in lines),
+            subtotal_rupees=subtotal,
+            default_budget_rupees=budget_limit,
+            exceeds_default_budget=exceeds_budget,
         )
 
     def _select_active_cart(self, user_id: UUID, *, lock: bool) -> Cart | None:

@@ -56,3 +56,15 @@ class MenuResponse(BaseModel):
     count: StrictInt
     currency: Literal["INR"] = "INR"
     dishes: list[DishSummary]
+
+
+class DishEtaResponse(BaseModel):
+    """Dish preparation time plus optional supplied travel minutes."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    dish_id: StrictStr
+    prep_minutes: StrictInt = Field(ge=0)
+    travel_minutes: StrictInt | None = Field(default=None, ge=0)
+    eta_minutes: StrictInt | None = Field(default=None, ge=0)
+    estimate_available: StrictBool

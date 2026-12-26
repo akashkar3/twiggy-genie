@@ -22,6 +22,7 @@ from twiggy_genie.domain.policies import (
 )
 from twiggy_genie.schemas.catalog import (
     CatalogDiet,
+    DishEtaResponse,
     DishSummary,
     MenuResponse,
     RestaurantListResponse,
@@ -240,4 +241,37 @@ def get_restaurant_menu(
         restaurant_id=restaurant_id.strip(),
         count=len(dishes),
         dishes=[_dish_summary(dish) for dish in dishes],
+    )
+
+
+@router.get("/api/dishes/{dish_id}/eta", response_model=DishEtaResponse)
+def get_dish_eta(
+    dish_id: str,
+    principal: Annotated[AuthenticatedPrincipal, Depends(get_authenticated_principal)],
+    session: Annotated[Session, Depends(get_db_session)],
+    service: Annotated[OrderingService, Depends(get_ordering_service)],
+    travel_minutes: Annotated[int | None, Query(ge=0)] = None,
+) -> DishEtaResponse:
+    """Return dish prep time plus optional supplied travel minutes; never invent travel time."""
+    profile = _profile_for_user(session, principal)
+    try:
+        dish = service.get_dish(dish_id)
+        allowed_restaurants = service.find_restaurants(city=profile.city)
+        if not any(restaurant.id == dish.restaurant_id for restaurant in allowed_restaurants):
+            raise CatalogItemNotFoundError("Dish not found.")
+        eta = service.calculate_dish_eta(dish.id, travel_minutes=travel_minutes)
+    except CatalogItemNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Dish not found.",
+        ) from exc
+    except (DatasetLoadError, TypeError, ValueError) as exc:
+        _raise_catalog_error(exc)
+
+    return DishEtaResponse(
+        dish_id=dish.id,
+        prep_minutes=dish.prep_minutes,
+        travel_minutes=travel_minutes,
+        eta_minutes=eta,
+        estimate_available=eta is not None,
     )

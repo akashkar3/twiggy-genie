@@ -216,3 +216,23 @@ def test_malformed_profile_allergens_fail_safe(allergens: object) -> None:
 
     with pytest.raises(ValueError):
         validate_profile_allergens(allergens)
+
+
+def test_evaluate_budget_status_soft_recommendation() -> None:
+    from twiggy_genie.domain.policies import evaluate_budget_status
+
+    assert evaluate_budget_status(500, None) == (None, False)
+    assert evaluate_budget_status(400, 400) == (400, False)
+    assert evaluate_budget_status(401, 400) == (400, True)
+    assert evaluate_budget_status(2500, 5000) == (5000, False)
+
+
+@pytest.mark.parametrize(
+    ("total", "budget"),
+    [(-1, 500), (True, 500), (100, -1), (100, True)],
+)
+def test_evaluate_budget_status_rejects_invalid_values(total: object, budget: object) -> None:
+    from twiggy_genie.domain.policies import evaluate_budget_status
+
+    with pytest.raises(ValueError):
+        evaluate_budget_status(total, budget)  # type: ignore[arg-type]
