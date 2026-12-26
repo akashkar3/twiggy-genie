@@ -14,7 +14,7 @@ from twiggy_genie.db.config import DatabaseConfigurationError
 from twiggy_genie.remote_mcp import mount_remote_mcp
 
 # Repo-root /frontend — static UI only; no commerce logic lives here.
-_FRONTEND_DIR = Path(__file__).resolve().parents[3] / "frontend"
+_FRONTEND_DIR = Path.cwd() / "frontend"
 
 app = FastAPI(title="Twiggy Genie API")
 
