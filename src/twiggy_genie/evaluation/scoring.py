@@ -16,7 +16,6 @@ def _check_bool_expectation(
 ) -> None:
     if actual is None:
         failures.append(f"could not verify {name}; result is unverified")
-        violations.append(name)
     elif expected is True and actual is not True:
         failures.append(f"expected {name}=true, but observed false")
         violations.append(name)
@@ -44,7 +43,7 @@ def score_scenario(record: IntentRecord, observation: ScenarioObservation) -> Sc
         _check_bool_expectation(
             "diet_compliance",
             expectation.diet_ok,
-            observation.diet_compliant is True,
+            observation.diet_compliant,
             failures,
             violations,
         )

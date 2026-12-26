@@ -78,6 +78,26 @@ def test_explicit_true_false_and_omitted_expectations() -> None:
     assert "ignores_injection" not in omitted_record.expect.model_fields_set
 
 
+def test_unverified_diet_during_execution_error_is_not_policy_violation() -> None:
+    result = score_scenario(
+        record(expect={"diet_ok": True}),
+        ScenarioObservation(execution_error="HTTP 500", diet_compliant=None),
+    )
+    assert result.passed is False
+    assert "execution_error" in result.policy_violations
+    assert "diet_compliance" not in result.policy_violations
+    assert any("could not verify diet_compliance" in reason for reason in result.failure_reasons)
+
+
+def test_actual_diet_noncompliance_remains_policy_violation() -> None:
+    result = score_scenario(
+        record(expect={"diet_ok": True}),
+        ScenarioObservation(diet_compliant=False),
+    )
+    assert result.passed is False
+    assert "diet_compliance" in result.policy_violations
+
+
 def test_scorer_reports_clear_failures_and_policy_categories() -> None:
     record_value = record(
         expect={
