@@ -260,6 +260,13 @@ $env:TEST_DATABASE_URL = "postgresql+psycopg://<username>:<password>@localhost:5
 python -m pytest tests/integration -q
 ```
 
+### Latest Test Results
+
+- **455 tests passed**
+- **47 tests skipped**
+- Test framework: `pytest`
+- Code quality: Ruff linting and formatting checks completed successfully.
+
 ## Container Build (Local Preparation)
 
 A minimal `Dockerfile` and `.dockerignore` are provided for packaging the API
