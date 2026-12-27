@@ -2,7 +2,7 @@
 
 Twiggy Genie is an AI-powered food ordering backend and agent built around the
 [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) for the India AI
-Open Round 2 challenge. It combines an authenticated FastAPI commerce API, a
+Open Round 2 challenge. It combines an authenticated FastAPI commerce API, afeature flag
 PostgreSQL-backed cart/order engine, an authenticated Streamable HTTP MCP server,
 a multi-turn OpenAI Responses agent, deterministic safety guardrails, and an
 evaluation framework covering 40 intent scenarios.
@@ -79,6 +79,10 @@ commit `.env` or share credentials.
 `load_dotenv(..., override=False)` so process environment variables take
 precedence over `.env`. `alembic/env.py` reads `DATABASE_URL` directly from the
 process environment and does **not** load `.env`.
+
+## Feature Flags
+
+No dedicated runtime feature flags are currently implemented. Core functionality is enabled through the application configuration and environment variables documented above.
 
 ## PostgreSQL Setup & Migrations (Instructions Only)
 
